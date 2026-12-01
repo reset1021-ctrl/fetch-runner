@@ -1,11 +1,10 @@
 name: fetch
-# 標準の形：GitHub Actions の定期実行 → サービスアカウントで Googleシートへ書く。
-# 認証は Google 推奨の「Workload Identity 連携」（鍵ファイルを使わない）。
-#  GitHub が毎回発行する一時的な身分証を Google が確かめ、このリポジトリからの実行だけに
-#  サービスアカウント fetch-runner の権限を貸す。下の2つは秘密ではない（場所と名前だけ）。
-#  ・Shopify の全商品リスト：毎日 03:13（日本時間）に1回。全部取れなかった店（italist など）は 11:13・19:13 に続きを取る
-#  ・BUYMA の他店最安：1時間ごと（毎時7分）、最大50分
-#  ・サイトマップの店の商品ページ：1時間ごと（BUYMAと同時に、別の店なので並べて動かす）
+# 標準の形：GitHub Actions → サービスアカウント（Workload Identity 連携・鍵なし）で Googleシートへ書く。
+# 動かし方は2本立て：
+#  ① 時刻表（schedule）… GitHub の決まりで、新しいリポジトリでは遅れたり飛ばされたりする（12/01 実際に一度も動かず）
+#  ② 自分で次を呼ぶ鎖（mode=hourly で手動起動すると、終わるたびに次の回を自分で呼ぶ）← こちらが本命
+#  毎回：BUYMA（Step 3）・サイトマップの店・Step 2 の取得
+#  日本時間 3時台の回：Shopify 全商品（全店）／11時台・19時台の回：全部取れなかった店の続き
 on:
   schedule:
     - cron: '13 18 * * *'
@@ -15,8 +14,8 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'shopify・buyma・pages・step2 のどれか'
-        default: 'buyma'
+        description: 'hourly（鎖で毎時まわす）・shopify・buyma・pages・step2 のどれか'
+        default: 'hourly'
       part:
         description: 'shopify の時だけ：cont＝全部取れなかった店の続き'
         default: ''
@@ -26,12 +25,38 @@ on:
 permissions:
   contents: read
   id-token: write
+  actions: write
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      modes: ${{ steps.p.outputs.modes }}
+      part: ${{ steps.p.outputs.part }}
+    steps:
+      - id: p
+        env:
+          EV: ${{ github.event_name }}
+          SCH: ${{ github.event.schedule }}
+          MODE: ${{ inputs.mode }}
+          PART: ${{ inputs.part }}
+        run: |
+          H=$(TZ=Asia/Tokyo date +%H)
+          modes='["buyma","pages","step2"]'; part=''
+          if [ "$EV" = workflow_dispatch ] && [ "$MODE" != hourly ]; then modes="[\"$MODE\"]"; part="$PART"
+          elif [ "$SCH" = '13 18 * * *' ]; then modes='["shopify"]'
+          elif [ "$SCH" = '13 2 * * *' ] || [ "$SCH" = '13 10 * * *' ]; then modes='["shopify"]'; part=cont
+          elif [ "$EV" = workflow_dispatch ]; then
+            [ "$H" = 03 ] && modes='["buyma","pages","step2","shopify"]'
+            { [ "$H" = 11 ] || [ "$H" = 19 ]; } && { modes='["buyma","pages","step2","shopify"]'; part=cont; }
+          fi
+          echo "modes=$modes" >> "$GITHUB_OUTPUT"; echo "part=$part" >> "$GITHUB_OUTPUT"
+          echo "日本時間 ${H}時台：$modes $part"
   fetch:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.mode) || (github.event.schedule == '13 18 * * *' || github.event.schedule == '13 2 * * *' || github.event.schedule == '13 10 * * *') && '["shopify"]' || '["buyma","pages","step2"]') }}
+        mode: ${{ fromJSON(needs.plan.outputs.modes) }}
     concurrency:
       group: fetch-${{ matrix.mode }}
       cancel-in-progress: false
@@ -53,4 +78,19 @@ jobs:
           MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           MAX_MIN: '50'
-          PART: ${{ (github.event.schedule == '13 2 * * *' || github.event.schedule == '13 10 * * *') && 'cont' || inputs.part || '' }}
+          PART: ${{ needs.plan.outputs.part }}
+  next:
+    # 鎖：mode=hourly で動いた回だけが、終わったら次の回を呼ぶ（時刻表や送った時の回は呼ばないので、鎖は1本のまま）
+    needs: fetch
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'hourly'
+    concurrency:
+      group: chain
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 60
+          gh workflow run fetch.yml -R "$GITHUB_REPOSITORY" -f mode=hourly
+          echo "次の回を呼んだ（$(TZ=Asia/Tokyo date '+%m/%d %H:%M')）"

@@ -57,6 +57,10 @@ async function shopify() {
   // 続きの回（PART=cont、11:13・19:13）：前の回で全部取れなかった店だけ、前の結果に足しながら残りの棚を取る
   const cont = process.env.PART === 'cont';
   const prev = Object.fromEntries((RAW ? await readRange(RAW, "'状態'!A2:H") : []).map(r => [r[0], r]));
+  // 同じ日に二度回さない（鎖の回が同じ時間帯に2回来ても重ならないように）
+  const today = jst().slice(0, 10); const times = Object.values(prev).map(r => String(r[6] || ''));
+  if (!cont && times.length && times.every(t => t.slice(0, 10) === today)) return say('Shopify：今日の全店の取得は済んでいる（とばす）');
+  if (cont && times.some(t => t.slice(0, 10) === today && Date.now() - Date.parse(t.replace(' ', 'T') + ':00+09:00') < 2 * 3600e3)) return say('Shopify：2時間以内に取った（続きはとばす）');
   const todo = Object.entries(shops).filter(([shop]) => !cont || (prev[shop] && prev[shop][1] === 'いいえ'));
   if (cont) say(`続きの回：全部取れていない店 ${todo.map(x => x[0]).join('・') || 'なし'}`);
   for (const [shop] of Object.entries(shops)) if (!todo.find(x => x[0] === shop) && prev[shop]) state.push(prev[shop].slice(0, 8));
