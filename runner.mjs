@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import { replaceAll, append, readCol } from './sheets.mjs';
 
-const SHEET = process.env.SHEET_ID;
+const SHEET = process.env.SHEET_ID;          // BUYMAの結果を書く表（候補プール）
+const RAW = process.env.RAW_SHEET_ID;         // Shopify全商品を書く表（大きいので別の表）
 const MAX_MIN = Number(process.env.MAX_MIN || 50);
 const MY_BUYER = '12885206';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -49,9 +50,9 @@ async function shopify() {
     }
   }));
   const H = ['店', 'handle', 'ブランド', '商品名', '種類', 'タグ', 'SKU', '最安', '最高', '定価', '在庫サイズ', '在庫', 'URL', '取得時刻(JST)'];
-  if (SHEET) await replaceAll(SHEET, '取得_Shopify', H, rows);
+  if (RAW) await replaceAll(RAW, '取得_Shopify', H, rows);
   for (const [s, v] of Object.entries(per)) say(`${s}：応答 ${v.st}・${v.pages}ページ・商品 ${v.n}件`);
-  say(`合計 ${rows.length}件 → ${SHEET ? 'シート「取得_Shopify」へ書いた' : 'シート未設定のため書いていない'}`);
+  say(`合計 ${rows.length}件 → ${RAW ? 'シート「取得_Shopify」へ書いた' : 'シート未設定のため書いていない'}`);
 }
 
 // ===== BUYMA：品番ごとの他店最安 =====

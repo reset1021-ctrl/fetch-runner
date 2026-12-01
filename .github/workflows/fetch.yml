@@ -40,4 +40,5 @@ jobs:
       - run: node runner.mjs "$MODE"
         env:
           SHEET_ID: ${{ env.HAS_KEY == 'true' && '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI' || '' }}
+          RAW_SHEET_ID: ${{ env.HAS_KEY == 'true' && '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs' || '' }}
           MAX_MIN: '50'
