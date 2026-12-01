@@ -104,6 +104,9 @@ function buymaSearch(html, code) {
   return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop } : { min: '', cnt: 0, shop: '' };
 }
 async function buyma() {
+  // Step 2（出品中の見直し）が終わっていない間は BUYMA を Step 2 に譲る（同じ店に重ねて取りに行かない・Step 2 優先）
+  if (process.env.MASTER_ID) { const pg = Object.fromEntries(await readRange(process.env.MASTER_ID, "'Step2 進み具合'!A1:B20"));
+    if (pg['終わったか'] != null && String(pg['終わったか']).toUpperCase() !== 'TRUE') return say('BUYMA：Step 2 が途中なので、この回は Step 3 の確かめを休む'); }
   let codes = SHEET ? await readCol(SHEET, '取得_BUYMA対象', ['品番（Apps Script のふるいが入れる）']) : ['877933'];
   // 24時間以内に確かめた品番はとばす（ふるいが次に回るまでの重なりよけ）
   const recent = new Set((SHEET ? await readRange(SHEET, "'BUYMA最安（取り直し）'!A2:F") : [])
@@ -175,7 +178,76 @@ async function pages() {
   for (const [s, i, n, r, p, st] of out) say(`${s}：商品ページ ${n}件のうち この回 ${r}件（値段あり ${p}件・応答 ${st}）・次は ${i}件目から`);
 }
 
+// ===== Step 2（出品中の毎晩の見直し）の取得：正本シート「Step2 対象」の続きを BUYMA で取り、「Step2 取得（GitHub）」へ書く =====
+// 読み方は Step 2 の Apps Script（parseSearch_ / parseItem_）と同じ。判定（値下げ・値上げ・停止）は Apps Script 側がこれを使って行う。
+const MASTER = process.env.MASTER_ID;
+const MY = '12885206';
+const nc = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function s2Search(html, code, myId) {
+  const key = nc(code); let ownP = null; const xs = [];
+  const parts = html.split('<li item-id="');
+  for (let i = 1; i < parts.length; i++) {
+    const b = parts[i]; const id = b.slice(0, b.indexOf('"'));
+    if (String(id) === String(myId)) { const op = (b.match(/\sprice="(\d+)"/) || [])[1]; if (op) ownP = Number(op); continue; }
+    if (b.indexOf('buyer-' + MY) >= 0) continue;
+    const nm = (b.match(/syo_name="([^"]*)"/) || [])[1] || '';
+    const pr = (b.match(/\sprice="(\d+)"/) || [])[1];
+    const shop = (b.match(/class="product_Buyer"[^>]*>\s*(?:<a[^>]*>)?\s*([^<]+)/) || [])[1] || '';
+    const text = b.replace(/<[^>]+>/g, ' ');
+    if (!pr) continue;
+    if (key && nc(nm + ' ' + text).indexOf(key) < 0) continue;
+    xs.push({ id, p: Number(pr), shop: shop.trim() });
+  }
+  if (!xs.length) return { min: null, cnt: 0, shop: '', ownP };
+  const min = Math.min(...xs.map(x => x.p)); const w = xs.filter(x => x.p === min)[0];
+  return { min, cnt: xs.length, shop: w ? w.shop : '', ownP };
+}
+function s2Item(html) {
+  const o = { pub: false, price: null, stock: [], allOut: false };
+  const re = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g; let m;
+  while ((m = re.exec(html))) {
+    let j; try { j = JSON.parse(m[1]); } catch { continue; }
+    if (j && j['@type'] === 'ProductGroup') {
+      o.pub = true; const vs = j.hasVariant || []; let inN = 0;
+      vs.forEach(x => { const of = x.offers || {}; const av = String(of.availability || '').replace('https://schema.org/', '');
+        if (of.price != null && o.price == null) o.price = Number(of.price); if (av === 'InStock') inN++;
+        o.stock.push((x.color ? x.color + '/' : '') + (x.size || '-') + ':' + (av === 'InStock' ? '在庫あり' : av === 'OutOfStock' ? '在庫なし' : av)); });
+      o.allOut = vs.length > 0 && inN === 0;
+    }
+  }
+  if (o.price == null) { const pm = html.match(/"price"\s*:\s*"?(\d+)/); if (pm) o.price = Number(pm[1]); }
+  return o;
+}
+async function step2() {
+  if (!MASTER) return say('Step 2：正本シートの設定が無い');
+  const prog = Object.fromEntries(await readRange(MASTER, "'Step2 進み具合'!A1:B20"));
+  const cursor = Number(prog['処理済み（今回取りに行った件数）'] || 0);
+  if (String(prog['終わったか']).toUpperCase() === 'TRUE') return say('Step 2：もう終わっている（取得なし）');
+  const q = await readRange(MASTER, "'Step2 対象'!A2:B");
+  const H = ['BUYMA出品ID', '品番', '検索の応答', '他店の最安', '他店の数', '最安の店', '自分の価格（検索）', '商品ページの応答', '商品ページの価格', '在庫', '全サイズ在庫なし', '公開', '取得時刻(JST)'];
+  const have = new Set((await readRange(MASTER, "'Step2 取得（GitHub）'!A2:A")).map(r => String(r[0])));
+  const todo = q.slice(cursor).filter(r => r[0] && !have.has(String(r[0])));
+  say(`Step 2：対象 ${q.length}件・処理済み ${cursor}件・GitHubで取る残り ${todo.length}件`);
+  let buf = [], n = 0; const st = {};
+  for (const [id, code0] of todo) {
+    if (left() < 2 * 60000) break;
+    const code = String(code0 || '').trim(); let s = null, sSt = '', iSt = '', it = null;
+    if (code) { const g = await get(`https://www.buyma.com/r/${encodeURIComponent(code)}/`); sSt = g.st; st['検索' + g.st] = (st['検索' + g.st] || 0) + 1;
+      if (g.st === 403 || g.st === 429) { say(`BUYMA が ${g.st} → この回は止める`); break; }
+      if (g.st === 200) s = s2Search(g.body, code, id); await sleep(1500); }
+    if (!s || !s.ownP) { const g = await get(`https://www.buyma.com/item/${id}/`); iSt = g.st; st['商品' + g.st] = (st['商品' + g.st] || 0) + 1;
+      if (g.st === 403 || g.st === 429) { say(`BUYMA が ${g.st} → この回は止める`); break; }
+      if (g.st === 200) it = s2Item(g.body); await sleep(1500); }
+    buf.push([String(id), code, sSt, s && s.min || '', s ? s.cnt : '', s ? s.shop : '', s && s.ownP || '', iSt,
+      it ? (it.price || '') : '', it ? it.stock.join(' / ') : '', it ? (it.allOut ? 'はい' : '') : '', it ? (it.pub ? '公開' : '非公開/不明') : '', jst()]);
+    n++;
+    if (buf.length >= 50) { await append(MASTER, 'Step2 取得（GitHub）', H, buf); buf = []; }
+  }
+  await append(MASTER, 'Step2 取得（GitHub）', H, buf);
+  say(`Step 2：この回 ${n}件を取って書いた（応答の番号別 ${JSON.stringify(st)}）`);
+}
+
 const mode = process.argv[2] || 'buyma';
-(mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : buyma())
+(mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
   .then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n'))
   .catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
