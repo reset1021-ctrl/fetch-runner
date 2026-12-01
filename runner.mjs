@@ -69,14 +69,15 @@ async function shopify() {
         let cs = []; try { cs = JSON.parse(g.body).collections || []; } catch {}
         cols.push(...cs); if (cs.length < 250) break;
       }
-      target = Math.max(0, ...cols.map(x => x.products_count || 0));   // いちばん大きい棚の件数＝全体の目安
+      target = Math.max(0, ...cols.map(x => x.products_count || 0));   // いちばん大きい棚の件数（全体はこれ以上）
+      // 25,000件以下の棚を大きい順に全部まわる（件数の目安で途中で止めない。止まるのは持ち時間だけ）
       const use = cols.filter(x => x.products_count > 0 && x.products_count <= 25000).sort((a, b) => b.products_count - a.products_count);
       let done = 0;
       for (const col of use) {
-        if (left() < 4 * 60000 || byH.size >= target) break;
+        if (left() < 4 * 60000) break;
         await pageAll(`${root}/collections/${col.handle}/products.json`, add); done++;
       }
-      how = `棚ごと（${cols.length}棚のうち${done}棚）`; complete = byH.size >= target;
+      how = `棚ごと（25,000件以下の棚 ${use.length}棚のうち${done}棚）`; complete = done === use.length && byH.size >= target;
     }
     const rows = [...byH.values()];
     if (RAW && rows.length) await inOrder(() => replaceAll(RAW, 'S_' + shop, H, rows));
