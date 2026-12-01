@@ -2,9 +2,12 @@ name: shoptest
 # 仕入れ先の取得テスト（手で1回だけ動かす。時刻表では動かない）
 on:
   workflow_dispatch:
+    inputs:
+      script:
+        default: 'shoptest2.mjs'
   push:
     branches: [main]
-    paths: ['shoptest.mjs', '.github/workflows/shoptest.yml']
+    paths: ['shoptest2.mjs', 'shoptest.mjs', '.github/workflows/shoptest.yml']
 permissions:
   contents: read
 jobs:
@@ -16,4 +19,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: node shoptest.mjs
+      - run: node ${{ inputs.script || 'shoptest2.mjs' }}
