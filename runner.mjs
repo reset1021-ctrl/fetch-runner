@@ -172,10 +172,13 @@ async function productUrls(cfg) {
 }
 function ldPick(html) {
   const ld = [...html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n');
-  const g = re => (ld.match(re) || [])[1] || '';
+  // 値は短い文字だけ受け取る（ページの台本が丸ごと入って表が壊れたことがあるため。12/02 shopbop）
+  const clean = (x, n) => { x = String(x || ''); return x.length > n || /[\n\r{};]/.test(x) ? '' : x.trim(); };
+  const g0 = re => (ld.match(re) || [])[1] || '';
+  const g = re => clean(g0(re), 160);
   const meta = n => (html.match(new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${n}["'][^>]*content=["']([^"']+)`, 'i')) || [])[1] || '';
   return { name: g(/"name"\s*:\s*"([^"]{1,150})"/), brand: g(/"brand"\s*:\s*\{[^}]*?"name"\s*:\s*"([^"]+)"/) || g(/"brand"\s*:\s*"([^"]+)"/),
-    sku: g(/"(?:mpn|sku)"\s*:\s*"([^"]+)"/), price: g(/"price"\s*:\s*"?([\d.]+)/) || meta('product:price:amount') || meta('price'),
+    sku: clean(g0(/"(?:mpn|sku)"\s*:\s*"([^"]+)"/), 40), price: g(/"price"\s*:\s*"?([\d.]+)/) || meta('product:price:amount') || meta('price'),
     cur: g(/"priceCurrency"\s*:\s*"([A-Z]{3})"/) || meta('product:price:currency'), avail: g(/availability"\s*:\s*"[^"]*\/(\w+)/) };
 }
 async function pages() {
