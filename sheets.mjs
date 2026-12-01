@@ -24,7 +24,8 @@ export async function append(id, title, header, rows) {
   await ensureTab(id, title, header);
   await api.spreadsheets.values.append({ spreadsheetId: id, range: `'${title}'!A1`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: rows } });
 }
-export async function readCol(id, range) {
-  const r = await api.spreadsheets.values.get({ spreadsheetId: id, range });
+export async function readCol(id, title, header) {
+  await ensureTab(id, title, header);   // 無ければ見出しだけの表を作る
+  const r = await api.spreadsheets.values.get({ spreadsheetId: id, range: `'${title}'!A2:A` });
   return (r.data.values || []).flat().map(String).filter(Boolean);
 }

@@ -70,7 +70,7 @@ function buymaSearch(html, code) {
   return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop } : { min: '', cnt: 0, shop: '' };
 }
 async function buyma() {
-  const codes = SHEET ? await readCol(SHEET, "'取得_BUYMA対象'!A2:A") : ['877933'];
+  const codes = SHEET ? await readCol(SHEET, '取得_BUYMA対象', ['品番（Apps Script のふるいが入れる）']) : ['877933'];
   const H = ['品番(正規化)', '品番', '他店最安', '件数', '最安の店', '時刻(ms)', '時刻(JST)'];
   const st = {}; let buf = [], done = 0;
   for (const c of codes) {
