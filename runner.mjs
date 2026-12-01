@@ -17,6 +17,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const N = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const jst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
 const log = [];
+let wq = Promise.resolve();                     // シートへの書き込みは1つずつ（書き込み回数の上限よけ）
+const inOrder = f => (wq = wq.then(f, f));
 const say = s => { console.log(s); log.push(s); };
 
 async function get(url) {
@@ -26,33 +28,37 @@ async function get(url) {
   } catch (e) { return { st: e.name === 'TimeoutError' ? 'timeout' : 'err', body: '' }; }
 }
 
-// ===== Shopify：店ごとに products.json を最後のページまで =====
+// ===== Shopify：店ごとに products.json を最後のページまで。店ごとに別の表「S_<店>」へ書く =====
 async function shopify() {
   const { shopify: shops } = JSON.parse(fs.readFileSync('shops.json', 'utf8'));
-  const rows = []; const per = {};
+  const H = ['店', 'handle', 'ブランド', '商品名', '種類', 'タグ', 'SKU', '最安', '最高', '定価', '在庫サイズ', '在庫', 'URL', '取得時刻(JST)', '通貨'];
+  const sum = [];
   await Promise.all(Object.entries(shops).map(async ([shop, root]) => {
-    per[shop] = { pages: 0, n: 0, st: null };
+    const rows = []; let pages = 0, st = null;
+    const c = await get(`${root}/cart.js`); let cur = '';       // 店の通貨（Shopifyのかご情報）
+    try { cur = JSON.parse(c.body).currency || ''; } catch {}
     for (let p = 1; left() > 3 * 60000; p++) {
-      if (p > 1) await sleep(1500);
+      await sleep(1500);
       const g = await get(`${root}/products.json?limit=250&page=${p}`);
-      per[shop].st = g.st; if (g.st !== 200) break;
-      let ps = []; try { ps = JSON.parse(g.body).products || []; } catch { per[shop].st = 'json'; break; }
-      per[shop].pages++; per[shop].n += ps.length;
-      const at = jst();
+      st = g.st; if (g.st !== 200) break;
+      let ps = []; try { ps = JSON.parse(g.body).products || []; } catch { st = 'json'; break; }
+      pages++; const at = jst();
       for (const x of ps) {
         const vs = x.variants || []; const av = vs.filter(v => v.available);
         rows.push([shop, x.handle, x.vendor || '', String(x.title || '').slice(0, 120), x.product_type || '', (x.tags || []).slice(0, 15).join(','),
           vs.map(v => v.sku).filter(Boolean).slice(0, 10).join(','), av.length ? Math.min(...av.map(v => +v.price)) : '',
           av.length ? Math.max(...av.map(v => +v.price)) : '', Math.max(0, ...vs.map(v => +(v.compare_at_price || v.price))),
-          av.map(v => v.option1).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, at]);
+          av.map(v => v.option1).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, at, cur]);
       }
       if (ps.length < 250) break;
     }
+    // 最後まで取れた店だけ書き換える（途中で止まった店は前日の表を残す）
+    const full = st === 200 || (st === 400 && pages >= 100);
+    if (RAW && rows.length && full) await inOrder(() => replaceAll(RAW, 'S_' + shop, H, rows));
+    sum.push([shop, st, pages, rows.length, cur, full]);
   }));
-  const H = ['店', 'handle', 'ブランド', '商品名', '種類', 'タグ', 'SKU', '最安', '最高', '定価', '在庫サイズ', '在庫', 'URL', '取得時刻(JST)'];
-  if (RAW) await replaceAll(RAW, '取得_Shopify', H, rows);
-  for (const [s, v] of Object.entries(per)) say(`${s}：応答 ${v.st}・${v.pages}ページ・商品 ${v.n}件`);
-  say(`合計 ${rows.length}件 → ${RAW ? 'シート「取得_Shopify」へ書いた' : 'シート未設定のため書いていない'}`);
+  for (const [s, st, pages, n, cur, full] of sum) say(`${s}：応答 ${st}・${pages}ページ・商品 ${n}件・通貨 ${cur || '不明'}${RAW ? (full ? '・表へ書いた' : '・途中で止まったので書いていない') : ''}`);
+  say(`合計 ${sum.reduce((a, x) => a + x[3], 0)}件`);
 }
 
 // ===== BUYMA：品番ごとの他店最安 =====
