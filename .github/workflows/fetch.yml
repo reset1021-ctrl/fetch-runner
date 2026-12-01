@@ -1,15 +1,22 @@
 name: fetch
-# 1時間ごとに起きて、最大50分取りに行く（1日まわしっぱなしで全件を回す）。
-# 受け取り口の場所と鍵は Secrets（RECEIVERS、または GAS_URL と RUNNER_TOKEN）から読む。ここには書かない。
+# 標準の形：GitHub Actions の定期実行 → サービスアカウントで Googleシートへ書く。
+#  ・Shopify の全商品リスト：毎日 03:13（日本時間）に1回
+#  ・BUYMA の他店最安：1時間ごと（毎時7分）、最大50分
+# サービスアカウントの鍵は Secrets の GCP_SA_KEY から読む（ここには書かない）。鍵がまだ無いときは取得の確認だけして、シートには書かない。
 on:
   schedule:
+    - cron: '13 18 * * *'
     - cron: '7 * * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'shopify か buyma'
+        default: 'buyma'
   push:
     branches: [main]
-    paths: ['runner.mjs', '.github/workflows/fetch.yml']
+    paths: ['runner.mjs', 'sheets.mjs', 'shops.json', '.github/workflows/fetch.yml']
 concurrency:
-  group: fetch
+  group: fetch-${{ github.event.schedule == '13 18 * * *' && 'shopify' || inputs.mode || 'buyma' }}
   cancel-in-progress: false
 permissions:
   contents: read
@@ -17,14 +24,20 @@ jobs:
   fetch:
     runs-on: ubuntu-latest
     timeout-minutes: 58
+    env:
+      HAS_KEY: ${{ secrets.GCP_SA_KEY != '' }}
+      MODE: ${{ github.event.schedule == '13 18 * * *' && 'shopify' || inputs.mode || 'buyma' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: node runner.mjs
+      - run: npm install --no-audit --no-fund --silent
+      - if: env.HAS_KEY == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - run: node runner.mjs "$MODE"
         env:
-          RECEIVERS: ${{ secrets.RECEIVERS }}
-          GAS_URL: ${{ secrets.GAS_URL }}
-          RUNNER_TOKEN: ${{ secrets.RUNNER_TOKEN }}
+          SHEET_ID: ${{ env.HAS_KEY == 'true' && '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI' || '' }}
           MAX_MIN: '50'

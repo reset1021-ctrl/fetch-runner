@@ -2,10 +2,11 @@
 
 取りに行く手順だけを置く場所です。取れたデータと鍵はここに置きません。
 
-- `runner.mjs`：受け取り口（Apps Script）から仕事をもらい、店ごとに間をあけて取りに行き、結果を受け取り口へ返す
-- `.github/workflows/fetch.yml`：1時間ごとに起きて最大50分動く
+形は、よくある標準の組み合わせです：GitHub Actions の定期実行 → サービスアカウントで Googleシートへ書く。
 
-受け取り口の場所と鍵は、リポジトリの Secrets に入れます。
+- `runner.mjs shopify`：`shops.json` の店の全商品リストを取り、シート「取得_Shopify」を書き換える（毎日1回）
+- `runner.mjs buyma`：シート「取得_BUYMA対象」の品番を BUYMA で調べ、「BUYMA最安（取り直し）」へ足す（1時間ごと）
+- `sheets.mjs`：シートへの読み書き（公式の googleapis）
+- `shoptest.mjs`：仕入れ先の取得テスト（手で動かす）
 
-- `GAS_URL` と `RUNNER_TOKEN`（受け取り口が1つのとき）
-- または `RECEIVERS`（複数のとき。Step 2 を載せるときに使う）
+鍵：Secrets の `GCP_SA_KEY`（サービスアカウントの鍵）。シートはそのサービスアカウントに編集者として共有しておく。
