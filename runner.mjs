@@ -126,19 +126,38 @@ async function buyma() {
     .filter(r => Date.now() - Number(r[5] || 0) < 24 * 3600e3).map(r => String(r[0])));
   const before = codes.length; codes = codes.filter(c => !recent.has(N(c)));
   say(`BUYMA：対象 ${before}件のうち、24時間以内に確かめ済み ${before - codes.length}件をとばす`);
+  // 1日の上限：約3,500件（陽貴さん・Muse 12/02 07:53「はい」）。今日（JST）すでに確かめた件数を数えて残りだけ回す
+  const today = jst().slice(0, 10);
+  const doneToday = (SHEET ? await readRange(SHEET, "'BUYMA最安（取り直し）'!G2:G") : []).filter(r => String(r[0] || '').startsWith(today)).length;
+  const DAY_CAP = 3500; const room = Math.max(0, DAY_CAP - doneToday);
+  if (!room) { say(`BUYMA：今日はすでに ${doneToday}件 確かめた（1日の上限 ${DAY_CAP}件）→ この回は休む`); await runLog(0, {}, 0, '1日の上限に届いた', doneToday); return; }
   const H = ['品番(正規化)', '品番', '他店最安', '件数', '最安の店', '時刻(ms)', '時刻(JST)'];
-  const st = {}; let buf = [], done = 0;
+  const st = {}; let buf = [], done = 0, n429 = 0, cons429 = 0, why = '時間切れ・対象を回り切った';
   for (const c of codes) {
-    if (left() < 2 * 60000) break;
+    if (done >= room) { why = '1日の上限に届いた'; break; }
+    if (left() < 2 * 60000) { why = 'この回の時間切れ'; break; }
     const g = await get(`https://www.buyma.com/r/${encodeURIComponent(c)}/`);
     st[g.st] = (st[g.st] || 0) + 1;
-    if (g.st === 403 || g.st === 429) { say(`BUYMA が ${g.st} → この回は止める`); break; }
+    if (g.st === 403) { why = 'BUYMA が 403 → この回は止める'; say(why); break; }
+    if (g.st === 429) {
+      n429++; cons429++;
+      if (cons429 >= 3) { why = '429 が3回続いた → 自動で止めた'; say(why); break; }
+      say(`BUYMA が 429（${cons429}回目）→ 2分止めてから続ける`); await sleep(120000); continue;
+    }
+    cons429 = 0;
     if (g.st === 200) { const r = buymaSearch(g.body, c); buf.push([N(c), c, r.min, r.cnt, r.shop, Date.now(), jst()]); done++; }
     if (buf.length >= 100 && SHEET) { await append(SHEET, 'BUYMA最安（取り直し）', H, buf); buf = []; }
-    await sleep(2500);
+    await sleep(2500); // 1件ごとに1.5秒以上あける決まり（2.5秒）
   }
   if (SHEET) await append(SHEET, 'BUYMA最安（取り直し）', H, buf);
-  say(`BUYMA：対象 ${codes.length}件のうち ${done}件を調べた（応答の番号別 ${JSON.stringify(st)}）${SHEET ? '' : '・シート未設定のため書いていない'}`);
+  await runLog(done, st, n429, why, doneToday + done);
+  say(`BUYMA：対象 ${codes.length}件のうち ${done}件を調べた（応答の番号別 ${JSON.stringify(st)}・429 ${n429}回・止まった理由：${why}・今日の合計 ${doneToday + done}件）${SHEET ? '' : '・シート未設定のため書いていない'}`);
+}
+// 1回ごとの実績（1時間あたり何件確かめたか）を「BUYMA確認の記録」に1行足す
+async function runLog(done, st, n429, why, total) {
+  if (!SHEET) return;
+  await append(SHEET, 'BUYMA確認の記録', ['時刻(JST)', 'この回で確かめた件数', '応答の番号別', '429の回数', '止まった理由', '今日の合計', '1日の上限'],
+    [[jst(), done, JSON.stringify(st), n429, why, total, 3500]]);
 }
 
 // ===== サイトマップの店：商品ページを順番に読む（1時間ごとに続きから。1周したら最初から） =====
