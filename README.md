@@ -9,4 +9,4 @@
 - `sheets.mjs`：シートへの読み書き（公式の googleapis）
 - `shoptest.mjs`：仕入れ先の取得テスト（手で動かす）
 
-鍵：Secrets の `GCP_SA_KEY`（サービスアカウントの鍵）。シートはそのサービスアカウントに編集者として共有しておく。
+認証：Google の Workload Identity 連携（鍵ファイルなし）。シートはサービスアカウント fetch-runner@ento-fetch.iam.gserviceaccount.com に編集者として共有してある。

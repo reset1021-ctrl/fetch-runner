@@ -1,8 +1,10 @@
 name: fetch
 # 標準の形：GitHub Actions の定期実行 → サービスアカウントで Googleシートへ書く。
+# 認証は Google 推奨の「Workload Identity 連携」（鍵ファイルを使わない）。
+#  GitHub が毎回発行する一時的な身分証を Google が確かめ、このリポジトリからの実行だけに
+#  サービスアカウント fetch-runner の権限を貸す。下の2つは秘密ではない（場所と名前だけ）。
 #  ・Shopify の全商品リスト：毎日 03:13（日本時間）に1回
 #  ・BUYMA の他店最安：1時間ごと（毎時7分）、最大50分
-# サービスアカウントの鍵は Secrets の GCP_SA_KEY から読む（ここには書かない）。鍵がまだ無いときは取得の確認だけして、シートには書かない。
 on:
   schedule:
     - cron: '13 18 * * *'
@@ -20,12 +22,12 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
+  id-token: write
 jobs:
   fetch:
     runs-on: ubuntu-latest
     timeout-minutes: 58
     env:
-      HAS_KEY: ${{ secrets.GCP_SA_KEY != '' }}
       MODE: ${{ github.event.schedule == '13 18 * * *' && 'shopify' || inputs.mode || 'buyma' }}
     steps:
       - uses: actions/checkout@v4
@@ -33,12 +35,12 @@ jobs:
         with:
           node-version: '20'
       - run: npm install --no-audit --no-fund --silent
-      - if: env.HAS_KEY == 'true'
-        uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v2
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
       - run: node runner.mjs "$MODE"
         env:
-          SHEET_ID: ${{ env.HAS_KEY == 'true' && '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI' || '' }}
-          RAW_SHEET_ID: ${{ env.HAS_KEY == 'true' && '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs' || '' }}
+          SHEET_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           MAX_MIN: '50'
