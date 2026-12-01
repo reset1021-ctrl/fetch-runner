@@ -5,6 +5,7 @@ name: fetch
 #  サービスアカウント fetch-runner の権限を貸す。下の2つは秘密ではない（場所と名前だけ）。
 #  ・Shopify の全商品リスト：毎日 03:13（日本時間）に1回
 #  ・BUYMA の他店最安：1時間ごと（毎時7分）、最大50分
+#  ・サイトマップの店の商品ページ：1時間ごと（BUYMAと同時に、別の店なので並べて動かす）
 on:
   schedule:
     - cron: '13 18 * * *'
@@ -12,23 +13,25 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'shopify か buyma'
+        description: 'shopify・buyma・pages のどれか'
         default: 'buyma'
   push:
     branches: [main]
     paths: ['runner.mjs', 'sheets.mjs', 'shops.json', '.github/workflows/fetch.yml']
-concurrency:
-  group: fetch-${{ github.event.schedule == '13 18 * * *' && 'shopify' || inputs.mode || 'buyma' }}
-  cancel-in-progress: false
 permissions:
   contents: read
   id-token: write
 jobs:
   fetch:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.mode) || github.event.schedule == '13 18 * * *' && '["shopify"]' || '["buyma","pages"]') }}
+    concurrency:
+      group: fetch-${{ matrix.mode }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 58
-    env:
-      MODE: ${{ github.event.schedule == '13 18 * * *' && 'shopify' || inputs.mode || 'buyma' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,7 +42,7 @@ jobs:
         with:
           workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
           service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
-      - run: node runner.mjs "$MODE"
+      - run: node runner.mjs "${{ matrix.mode }}"
         env:
           SHEET_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'

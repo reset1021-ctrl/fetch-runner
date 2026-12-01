@@ -1,11 +1,31 @@
 {
   "_説明": "毎日、全商品リストを取りに行く店（全店テストで「可」かつ、使う決まりの店）。止める店はここから消すだけ。",
   "shopify": {
-    "italist": "https://www.italist.com", "ANTONIOLI": "https://antonioli.eu", "G_and_B": "https://gebnegozionline.com",
-    "BIFFI": "https://www.biffi.com", "Feuille_Shop": "https://www.feuilleshop.com", "BRUNA_ROSSO": "https://www.brunarosso.com",
-    "World_Class_Fashion": "https://worldclassfashion.com", "SIEBENTASCHEN": "https://siebentaschen.com", "SVRN": "https://www.svrn.com",
-    "colognese": "https://www.colognese.com", "END": "https://www.endclothing.com", "JULIAN": "https://www.julian-fashion.com",
-    "Le_Lunetier_Milano": "https://lelunetiermilano.com", "SLAMJAM": "https://jp.slamjam.com", "WISE_BOUTIQUE": "https://www.wiseboutique.com",
-    "le_Noir": "https://www.lenoirboutique.com", "nugnes1920": "https://nugnes1920.com", "SNS": "https://www.sneakersnstuff.com"
+    "italist": "https://www.italist.com",
+    "ANTONIOLI": "https://antonioli.eu",
+    "G_and_B": "https://gebnegozionline.com",
+    "BIFFI": "https://www.biffi.com",
+    "Feuille_Shop": "https://www.feuilleshop.com",
+    "BRUNA_ROSSO": "https://www.brunarosso.com",
+    "World_Class_Fashion": "https://worldclassfashion.com",
+    "SIEBENTASCHEN": "https://siebentaschen.com",
+    "SVRN": "https://www.svrn.com",
+    "colognese": "https://www.colognese.com",
+    "END": "https://www.endclothing.com",
+    "JULIAN": "https://www.julian-fashion.com",
+    "Le_Lunetier_Milano": "https://lelunetiermilano.com",
+    "SLAMJAM": "https://jp.slamjam.com",
+    "WISE_BOUTIQUE": "https://www.wiseboutique.com",
+    "le_Noir": "https://www.lenoirboutique.com",
+    "nugnes1920": "https://nugnes1920.com",
+    "SNS": "https://www.sneakersnstuff.com"
+  },
+  "sitemap": {
+    "_説明": "Shopifyではない店。サイトマップの商品ページを1時間ごとに順番に読み、1周したら最初から。",
+    "shopbop": "https://www.shopbop.com",
+    "LN-CC": "https://www.ln-cc.com",
+    "THEBS": "https://www.thebs.com",
+    "MODA_OPERANDI": "https://www.modaoperandi.com",
+    "SneakerDistrict": "https://www.sneakerdistrict.com"
   }
 }

@@ -125,7 +125,57 @@ async function buyma() {
   say(`BUYMA：対象 ${codes.length}件のうち ${done}件を調べた（応答の番号別 ${JSON.stringify(st)}）${SHEET ? '' : '・シート未設定のため書いていない'}`);
 }
 
+// ===== サイトマップの店：商品ページを順番に読む（1時間ごとに続きから。1周したら最初から） =====
+const locs = x => [...x.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(m => m[1].replace(/&amp;/g, '&'));
+const isProd = u => /product|produc|prodotto|\/p\/|\/prd\/|\/item|-p\d|\d{6,}|\.html$/i.test(u) && !/sitemap/i.test(u);
+async function gz(url) {
+  if (!/\.gz($|\?)/.test(url)) return (await get(url)).body;
+  try { const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) }); const { gunzipSync } = await import('node:zlib'); return gunzipSync(Buffer.from(await r.arrayBuffer())).toString(); } catch { return ''; }
+}
+async function productUrls(root) {
+  const rb = await get(root + '/robots.txt'); await sleep(1500);
+  let maps = [...rb.body.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map(m => m[1]); if (!maps.length) maps = [root + '/sitemap.xml'];
+  const urls = new Set(); const seen = new Set();
+  const walk = async (u, depth) => {
+    if (seen.has(u) || depth > 2 || seen.size > 300) return; seen.add(u);
+    const x = await gz(u); await sleep(1500);
+    if (/<sitemapindex/i.test(x)) { const kids = locs(x); const pk = kids.filter(isProd); for (const k of (pk.length ? pk : kids)) await walk(k, depth + 1); }
+    else for (const l of locs(x)) if (isProd(l)) urls.add(l);
+  };
+  for (const m of maps) await walk(m, 0);
+  return [...urls].sort();
+}
+function ldPick(html) {
+  const ld = [...html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n');
+  const g = re => (ld.match(re) || [])[1] || '';
+  const meta = n => (html.match(new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${n}["'][^>]*content=["']([^"']+)`, 'i')) || [])[1] || '';
+  return { name: g(/"name"\s*:\s*"([^"]{1,150})"/), brand: g(/"brand"\s*:\s*\{[^}]*?"name"\s*:\s*"([^"]+)"/) || g(/"brand"\s*:\s*"([^"]+)"/),
+    sku: g(/"(?:mpn|sku)"\s*:\s*"([^"]+)"/), price: g(/"price"\s*:\s*"?([\d.]+)/) || meta('product:price:amount') || meta('price'),
+    cur: g(/"priceCurrency"\s*:\s*"([A-Z]{3})"/) || meta('product:price:currency'), avail: g(/availability"\s*:\s*"[^"]*\/(\w+)/) };
+}
+async function pages() {
+  const { sitemap } = JSON.parse(fs.readFileSync('shops.json', 'utf8'));
+  const H = ['店', 'URL', 'ブランド', '商品名', '品番(sku/mpn)', '値段', '通貨', '在庫', '取得時刻(JST)'];
+  const cur = Object.fromEntries((RAW ? await readRange(RAW, "'サイトマップの進み'!A2:B") : []).map(r => [r[0], Number(r[1] || 0)]));
+  const out = [];
+  await Promise.all(Object.entries(sitemap).filter(([k]) => !k.startsWith('_')).map(async ([shop, root]) => {
+    const urls = await productUrls(root); let i = cur[shop] || 0; if (i >= urls.length) i = 0;
+    const start = i; const rows = []; const st = {};
+    while (i < urls.length && left() > 3 * 60000) {
+      const g = await get(urls[i]); st[g.st] = (st[g.st] || 0) + 1;
+      if (g.st === 403 || g.st === 429) break;
+      if (g.st === 200) { const x = ldPick(g.body); rows.push([shop, urls[i], x.brand, x.name, x.sku, x.price, x.cur, x.avail, jst()]); }
+      i++; await sleep(1500);
+    }
+    const lap = i >= urls.length;
+    if (RAW && rows.length) await inOrder(() => (start === 0 ? replaceAll : append)(RAW, 'S2_' + shop, H, rows));
+    out.push([shop, lap ? 0 : i, urls.length, rows.length, rows.filter(r => r[5]).length, JSON.stringify(st), jst()]);
+  }));
+  if (RAW) await inOrder(() => replaceAll(RAW, 'サイトマップの進み', ['店', '次に読む位置', '商品ページの数', 'この回に読んだ', '値段が取れた', '応答の番号別', '時刻(JST)'], out));
+  for (const [s, i, n, r, p, st] of out) say(`${s}：商品ページ ${n}件のうち この回 ${r}件（値段あり ${p}件・応答 ${st}）・次は ${i}件目から`);
+}
+
 const mode = process.argv[2] || 'buyma';
-(mode === 'shopify' ? shopify() : buyma())
+(mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : buyma())
   .then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n'))
   .catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
