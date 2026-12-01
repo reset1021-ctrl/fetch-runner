@@ -35,3 +35,6 @@ export async function readCol(id, title, header) {
   const r = await api.spreadsheets.values.get({ spreadsheetId: id, range: `'${title}'!A2:A` });
   return (r.data.values || []).flat().map(String).filter(Boolean);
 }
+export async function readRange(id, range) {
+  try { const r = await api.spreadsheets.values.get({ spreadsheetId: id, range }); return r.data.values || []; } catch { return []; }
+}

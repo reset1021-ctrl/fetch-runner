@@ -4,7 +4,7 @@
 // 店ごとに間をあける（BUYMA 2.5秒・ほか 1.5秒）。403・429 の店はその回は止める（回避しない）。
 // 公開される記録には件数と応答の番号だけを出す。
 import fs from 'node:fs';
-import { replaceAll, append, readCol } from './sheets.mjs';
+import { replaceAll, append, readCol, readRange } from './sheets.mjs';
 
 const SHEET = process.env.SHEET_ID;          // BUYMAの結果を書く表（候補プール）
 const RAW = process.env.RAW_SHEET_ID;         // Shopify全商品を書く表（大きいので別の表）
@@ -76,7 +76,12 @@ function buymaSearch(html, code) {
   return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop } : { min: '', cnt: 0, shop: '' };
 }
 async function buyma() {
-  const codes = SHEET ? await readCol(SHEET, '取得_BUYMA対象', ['品番（Apps Script のふるいが入れる）']) : ['877933'];
+  let codes = SHEET ? await readCol(SHEET, '取得_BUYMA対象', ['品番（Apps Script のふるいが入れる）']) : ['877933'];
+  // 24時間以内に確かめた品番はとばす（ふるいが次に回るまでの重なりよけ）
+  const recent = new Set((SHEET ? await readRange(SHEET, "'BUYMA最安（取り直し）'!A2:F") : [])
+    .filter(r => Date.now() - Number(r[5] || 0) < 24 * 3600e3).map(r => String(r[0])));
+  const before = codes.length; codes = codes.filter(c => !recent.has(N(c)));
+  say(`BUYMA：対象 ${before}件のうち、24時間以内に確かめ済み ${before - codes.length}件をとばす`);
   const H = ['品番(正規化)', '品番', '他店最安', '件数', '最安の店', '時刻(ms)', '時刻(JST)'];
   const st = {}; let buf = [], done = 0;
   for (const c of codes) {
