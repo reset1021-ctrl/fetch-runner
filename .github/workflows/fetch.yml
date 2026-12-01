@@ -1,0 +1,30 @@
+name: fetch
+# 1時間ごとに起きて、最大50分取りに行く（1日まわしっぱなしで全件を回す）。
+# 受け取り口の場所と鍵は Secrets（RECEIVERS、または GAS_URL と RUNNER_TOKEN）から読む。ここには書かない。
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['runner.mjs', '.github/workflows/fetch.yml']
+concurrency:
+  group: fetch
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: node runner.mjs
+        env:
+          RECEIVERS: ${{ secrets.RECEIVERS }}
+          GAS_URL: ${{ secrets.GAS_URL }}
+          RUNNER_TOKEN: ${{ secrets.RUNNER_TOKEN }}
+          MAX_MIN: '50'
