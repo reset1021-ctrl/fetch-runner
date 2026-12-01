@@ -16,6 +16,12 @@ export async function replaceAll(id, title, header, rows) {
   await ensureTab(id, title);
   await api.spreadsheets.values.clear({ spreadsheetId: id, range: `'${title}'` });
   const all = [header, ...rows];
+  // 表の大きさを行数・列数に合わせる（足りないと書けない）
+  const meta = await api.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties' });
+  const sheetId = meta.data.sheets.find(s => s.properties.title === title).properties.sheetId;
+  await api.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests: [{ updateSheetProperties: {
+    properties: { sheetId, gridProperties: { rowCount: all.length + 1, columnCount: header.length, frozenRowCount: 1 } },
+    fields: 'gridProperties(rowCount,columnCount,frozenRowCount)' } }] } });
   for (let i = 0; i < all.length; i += 20000)
     await api.spreadsheets.values.update({ spreadsheetId: id, range: `'${title}'!A${i + 1}`, valueInputOption: 'RAW', requestBody: { values: all.slice(i, i + 20000) } });
 }
