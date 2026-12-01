@@ -29,36 +29,64 @@ async function get(url) {
 }
 
 // ===== Shopify：店ごとに products.json を最後のページまで。店ごとに別の表「S_<店>」へ書く =====
+// Shopify は1つの一覧で100ページ（25,000件）までしか出さない。そこで止まった店は、商品の棚（コレクション）ごとに
+// 取り直して重複を除く（Shopify が用意している普通の入口。回避ではない）。
+const rowOf = (shop, root, x, cur) => {
+  const vs = x.variants || []; const av = vs.filter(v => v.available);
+  return [shop, x.handle, x.vendor || '', String(x.title || '').slice(0, 120), x.product_type || '', (x.tags || []).slice(0, 15).join(','),
+    vs.map(v => v.sku).filter(Boolean).slice(0, 10).join(','), av.length ? Math.min(...av.map(v => +v.price)) : '',
+    av.length ? Math.max(...av.map(v => +v.price)) : '', Math.max(0, ...vs.map(v => +(v.compare_at_price || v.price))),
+    av.map(v => v.option1).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, jst(), cur];
+};
+async function pageAll(base, onPage) {   // 1つの一覧を最後まで（または100ページまで）
+  let pages = 0, st = null;
+  for (let p = 1; left() > 3 * 60000; p++) {
+    await sleep(1500);
+    const g = await get(`${base}${base.includes('?') ? '&' : '?'}limit=250&page=${p}`);
+    st = g.st; if (g.st !== 200) break;
+    let ps = []; try { ps = JSON.parse(g.body).products || []; } catch { st = 'json'; break; }
+    pages++; onPage(ps);
+    if (ps.length < 250) return { st: 200, pages, end: true };
+  }
+  return { st, pages, end: false };
+}
 async function shopify() {
   const { shopify: shops } = JSON.parse(fs.readFileSync('shops.json', 'utf8'));
   const H = ['店', 'handle', 'ブランド', '商品名', '種類', 'タグ', 'SKU', '最安', '最高', '定価', '在庫サイズ', '在庫', 'URL', '取得時刻(JST)', '通貨'];
-  const sum = [];
+  const sum = []; const state = [];
   await Promise.all(Object.entries(shops).map(async ([shop, root]) => {
-    const rows = []; let pages = 0, st = null;
-    const c = await get(`${root}/cart.js`); let cur = '';       // 店の通貨（Shopifyのかご情報）
+    const byH = new Map();
+    const c = await get(`${root}/cart.js`); let cur = '';       // 店の通貨（かご情報。見る場所で変わることがある）
     try { cur = JSON.parse(c.body).currency || ''; } catch {}
-    for (let p = 1; left() > 3 * 60000; p++) {
-      await sleep(1500);
-      const g = await get(`${root}/products.json?limit=250&page=${p}`);
-      st = g.st; if (g.st !== 200) break;
-      let ps = []; try { ps = JSON.parse(g.body).products || []; } catch { st = 'json'; break; }
-      pages++; const at = jst();
-      for (const x of ps) {
-        const vs = x.variants || []; const av = vs.filter(v => v.available);
-        rows.push([shop, x.handle, x.vendor || '', String(x.title || '').slice(0, 120), x.product_type || '', (x.tags || []).slice(0, 15).join(','),
-          vs.map(v => v.sku).filter(Boolean).slice(0, 10).join(','), av.length ? Math.min(...av.map(v => +v.price)) : '',
-          av.length ? Math.max(...av.map(v => +v.price)) : '', Math.max(0, ...vs.map(v => +(v.compare_at_price || v.price))),
-          av.map(v => v.option1).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, at, cur]);
+    const add = ps => { for (const x of ps) if (!byH.has(x.handle)) byH.set(x.handle, rowOf(shop, root, x, cur)); };
+    let r = await pageAll(`${root}/products.json`, add);
+    let how = '商品リスト', complete = r.end, target = byH.size;
+    if (!r.end && r.st === 400 && r.pages >= 100) {             // 25,000件の上限に当たった
+      const cols = [];
+      for (let p = 1; p <= 20 && left() > 5 * 60000; p++) {
+        await sleep(1500);
+        const g = await get(`${root}/collections.json?limit=250&page=${p}`);
+        let cs = []; try { cs = JSON.parse(g.body).collections || []; } catch {}
+        cols.push(...cs); if (cs.length < 250) break;
       }
-      if (ps.length < 250) break;
+      target = Math.max(0, ...cols.map(x => x.products_count || 0));   // いちばん大きい棚の件数＝全体の目安
+      const use = cols.filter(x => x.products_count > 0 && x.products_count <= 25000).sort((a, b) => b.products_count - a.products_count);
+      let done = 0;
+      for (const col of use) {
+        if (left() < 4 * 60000 || byH.size >= target) break;
+        await pageAll(`${root}/collections/${col.handle}/products.json`, add); done++;
+      }
+      how = `棚ごと（${cols.length}棚のうち${done}棚）`; complete = byH.size >= target;
     }
-    // 最後まで取れた店だけ書き換える（途中で止まった店は前日の表を残す）
-    const full = st === 200 || (st === 400 && pages >= 100);
-    if (RAW && rows.length && full) await inOrder(() => replaceAll(RAW, 'S_' + shop, H, rows));
-    sum.push([shop, st, pages, rows.length, cur, full]);
+    const rows = [...byH.values()];
+    if (RAW && rows.length) await inOrder(() => replaceAll(RAW, 'S_' + shop, H, rows));
+    sum.push([shop, r.st, rows.length, target, cur, how, complete]);
+    state.push([shop, complete ? 'はい' : 'いいえ', rows.length, target, how, cur, jst()]);
   }));
-  for (const [s, st, pages, n, cur, full] of sum) say(`${s}：応答 ${st}・${pages}ページ・商品 ${n}件・通貨 ${cur || '不明'}${RAW ? (full ? '・表へ書いた' : '・途中で止まったので書いていない') : ''}`);
-  say(`合計 ${sum.reduce((a, x) => a + x[3], 0)}件`);
+  if (RAW) await inOrder(() => replaceAll(RAW, '状態', ['店', '全部取れた', '取れた件数', '全体の目安', '取り方', '通貨', '時刻(JST)'], state));
+  for (const [s, st, n, target, cur, how, complete] of sum)
+    say(`${s}：応答 ${st}・商品 ${n}件（目安 ${target}件・${complete ? '全部' : '一部'}）・${how}・通貨 ${cur || '不明'}`);
+  say(`合計 ${sum.reduce((a, x) => a + x[2], 0)}件`);
 }
 
 // ===== BUYMA：品番ごとの他店最安 =====
