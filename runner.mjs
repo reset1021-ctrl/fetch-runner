@@ -54,13 +54,21 @@ async function shopify() {
   const { shopify: shops } = JSON.parse(fs.readFileSync('shops.json', 'utf8'));
   const H = ['店', 'handle', 'ブランド', '商品名', '種類', 'タグ', 'SKU', '最安', '最高', '定価', '在庫サイズ', '在庫', 'URL', '取得時刻(JST)', '通貨'];
   const sum = []; const state = [];
-  await Promise.all(Object.entries(shops).map(async ([shop, root]) => {
+  // 続きの回（PART=cont、11:13・19:13）：前の回で全部取れなかった店だけ、前の結果に足しながら残りの棚を取る
+  const cont = process.env.PART === 'cont';
+  const prev = Object.fromEntries((RAW ? await readRange(RAW, "'状態'!A2:H") : []).map(r => [r[0], r]));
+  const todo = Object.entries(shops).filter(([shop]) => !cont || (prev[shop] && prev[shop][1] === 'いいえ'));
+  if (cont) say(`続きの回：全部取れていない店 ${todo.map(x => x[0]).join('・') || 'なし'}`);
+  for (const [shop] of Object.entries(shops)) if (!todo.find(x => x[0] === shop) && prev[shop]) state.push(prev[shop].slice(0, 8));
+  await Promise.all(todo.map(async ([shop, root]) => {
     const byH = new Map();
+    if (cont) for (const r of await readRange(RAW, `'S_${shop}'!A2:O`)) byH.set(r[1], r);
+    const from = cont ? Number(prev[shop][7] || 0) : 0;
     const c = await get(`${root}/cart.js`); let cur = '';       // 店の通貨（かご情報。見る場所で変わることがある）
     try { cur = JSON.parse(c.body).currency || ''; } catch {}
     const add = ps => { for (const x of ps) if (!byH.has(x.handle)) byH.set(x.handle, rowOf(shop, root, x, cur)); };
-    let r = await pageAll(`${root}/products.json`, add);
-    let how = '商品リスト', complete = r.end, target = byH.size;
+    let r = cont ? { st: 400, pages: 100, end: false } : await pageAll(`${root}/products.json`, add);
+    let how = '商品リスト', complete = r.end, target = byH.size, next = 0;
     if (!r.end && r.st === 400 && r.pages >= 100) {             // 25,000件の上限に当たった
       const cols = [];
       for (let p = 1; p <= 20 && left() > 5 * 60000; p++) {
@@ -72,19 +80,19 @@ async function shopify() {
       target = Math.max(0, ...cols.map(x => x.products_count || 0));   // いちばん大きい棚の件数（全体はこれ以上）
       // 25,000件以下の棚を大きい順に全部まわる（件数の目安で途中で止めない。止まるのは持ち時間だけ）
       const use = cols.filter(x => x.products_count > 0 && x.products_count <= 25000).sort((a, b) => b.products_count - a.products_count);
-      let done = 0;
-      for (const col of use) {
+      let k = from;
+      for (; k < use.length; k++) {
         if (left() < 4 * 60000) break;
-        await pageAll(`${root}/collections/${col.handle}/products.json`, add); done++;
+        await pageAll(`${root}/collections/${use[k].handle}/products.json`, add);
       }
-      how = `棚ごと（25,000件以下の棚 ${use.length}棚のうち${done}棚）`; complete = done === use.length && byH.size >= target;
+      how = `棚ごと（25,000件以下の棚 ${use.length}棚のうち${k}棚目まで）`; complete = k >= use.length; next = complete ? 0 : k;
     }
     const rows = [...byH.values()];
     if (RAW && rows.length) await inOrder(() => replaceAll(RAW, 'S_' + shop, H, rows));
     sum.push([shop, r.st, rows.length, target, cur, how, complete]);
-    state.push([shop, complete ? 'はい' : 'いいえ', rows.length, target, how, cur, jst()]);
+    state.push([shop, complete ? 'はい' : 'いいえ', rows.length, target, how, cur, jst(), next]);
   }));
-  if (RAW) await inOrder(() => replaceAll(RAW, '状態', ['店', '全部取れた', '取れた件数', '全体の目安', '取り方', '通貨', '時刻(JST)'], state));
+  if (RAW) await inOrder(() => replaceAll(RAW, '状態', ['店', '全部取れた', '取れた件数', '全体の目安', '取り方', '通貨', '時刻(JST)', '次の棚'], state));
   for (const [s, st, n, target, cur, how, complete] of sum)
     say(`${s}：応答 ${st}・商品 ${n}件（目安 ${target}件・${complete ? '全部' : '一部'}）・${how}・通貨 ${cur || '不明'}`);
   say(`合計 ${sum.reduce((a, x) => a + x[2], 0)}件`);
@@ -136,7 +144,16 @@ async function gz(url) {
   if (!/\.gz($|\?)/.test(url)) return (await get(url)).body;
   try { const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) }); const { gunzipSync } = await import('node:zlib'); return gunzipSync(Buffer.from(await r.arrayBuffer())).toString(); } catch { return ''; }
 }
-async function productUrls(root) {
+async function productUrls(cfg) {
+  // 店ごとの指定：maps＝読む商品サイトマップを直接、index＋only＝目次から名前で絞る（言語・国違いの重複を除くため）
+  if (typeof cfg === 'object') {
+    let maps = cfg.maps || [];
+    if (!maps.length && cfg.index) { const x = await gz(cfg.index); await sleep(1500); maps = locs(x).filter(u => !cfg.only || u.includes(cfg.only)); }
+    const urls = new Set();
+    for (const m of maps) { const x = await gz(m); await sleep(1500); for (const l of locs(x)) urls.add(l); }
+    return [...urls].sort();
+  }
+  const root = cfg;
   const rb = await get(root + '/robots.txt'); await sleep(1500);
   let maps = [...rb.body.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map(m => m[1]); if (!maps.length) maps = [root + '/sitemap.xml'];
   const urls = new Set(); const seen = new Set();
@@ -162,8 +179,8 @@ async function pages() {
   const H = ['店', 'URL', 'ブランド', '商品名', '品番(sku/mpn)', '値段', '通貨', '在庫', '取得時刻(JST)'];
   const cur = Object.fromEntries((RAW ? await readRange(RAW, "'サイトマップの進み'!A2:B") : []).map(r => [r[0], Number(r[1] || 0)]));
   const out = [];
-  await Promise.all(Object.entries(sitemap).filter(([k]) => !k.startsWith('_')).map(async ([shop, root]) => {
-    const urls = await productUrls(root); let i = cur[shop] || 0; if (i >= urls.length) i = 0;
+  await Promise.all(Object.entries(sitemap).filter(([k]) => !k.startsWith('_')).map(async ([shop, cfg]) => {
+    const urls = await productUrls(cfg); let i = cur[shop] || 0; if (i >= urls.length) i = 0;
     const start = i; const rows = []; const st = {};
     while (i < urls.length && left() > 3 * 60000) {
       const g = await get(urls[i]); st[g.st] = (st[g.st] || 0) + 1;

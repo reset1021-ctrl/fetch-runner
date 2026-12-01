@@ -3,18 +3,23 @@ name: fetch
 # 認証は Google 推奨の「Workload Identity 連携」（鍵ファイルを使わない）。
 #  GitHub が毎回発行する一時的な身分証を Google が確かめ、このリポジトリからの実行だけに
 #  サービスアカウント fetch-runner の権限を貸す。下の2つは秘密ではない（場所と名前だけ）。
-#  ・Shopify の全商品リスト：毎日 03:13（日本時間）に1回
+#  ・Shopify の全商品リスト：毎日 03:13（日本時間）に1回。全部取れなかった店（italist など）は 11:13・19:13 に続きを取る
 #  ・BUYMA の他店最安：1時間ごと（毎時7分）、最大50分
 #  ・サイトマップの店の商品ページ：1時間ごと（BUYMAと同時に、別の店なので並べて動かす）
 on:
   schedule:
     - cron: '13 18 * * *'
+    - cron: '13 2 * * *'
+    - cron: '13 10 * * *'
     - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
       mode:
         description: 'shopify・buyma・pages・step2 のどれか'
         default: 'buyma'
+      part:
+        description: 'shopify の時だけ：cont＝全部取れなかった店の続き'
+        default: ''
   push:
     branches: [main]
     paths: ['runner.mjs', 'sheets.mjs', 'shops.json', '.github/workflows/fetch.yml']
@@ -26,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.mode) || github.event.schedule == '13 18 * * *' && '["shopify"]' || '["buyma","pages","step2"]') }}
+        mode: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.mode) || (github.event.schedule == '13 18 * * *' || github.event.schedule == '13 2 * * *' || github.event.schedule == '13 10 * * *') && '["shopify"]' || '["buyma","pages","step2"]') }}
     concurrency:
       group: fetch-${{ matrix.mode }}
       cancel-in-progress: false
@@ -48,3 +53,4 @@ jobs:
           MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           MAX_MIN: '50'
+          PART: ${{ (github.event.schedule == '13 2 * * *' || github.event.schedule == '13 10 * * *') && 'cont' || inputs.part || '' }}
