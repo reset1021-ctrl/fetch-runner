@@ -38,9 +38,9 @@ const rowOf = (shop, root, x, cur) => {
     av.length ? Math.max(...av.map(v => +v.price)) : '', Math.max(0, ...vs.map(v => +(v.compare_at_price || v.price))),
     av.map(v => v.option1).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, jst(), cur];
 };
-async function pageAll(base, onPage) {   // 1つの一覧を最後まで（または100ページまで）
+async function pageAll(base, onPage, startPage = 1) {   // 1つの一覧を startPage から最後まで（または100ページまで）
   let pages = 0, st = null;
-  for (let p = 1; left() > 3 * 60000; p++) {
+  for (let p = startPage; left() > 3 * 60000; p++) {
     await sleep(1500);
     const g = await get(`${base}${base.includes('?') ? '&' : '?'}limit=250&page=${p}`);
     st = g.st; if (g.st !== 200) break;
@@ -56,23 +56,30 @@ async function shopify() {
   const sum = []; const state = [];
   // 続きの回（PART=cont、11:13・19:13）：前の回で全部取れなかった店だけ、前の結果に足しながら残りの棚を取る
   const cont = process.env.PART === 'cont';
-  const prev = Object.fromEntries((RAW ? await readRange(RAW, "'状態'!A2:H") : []).map(r => [r[0], r]));
+  const prev = Object.fromEntries((RAW ? await readRange(RAW, "'状態'!A2:I") : []).map(r => [r[0], r]));
   // 同じ日に二度回さない（鎖の回が同じ時間帯に2回来ても重ならないように）
   const today = jst().slice(0, 10); const times = Object.values(prev).map(r => String(r[6] || ''));
   if (!cont && times.length && times.every(t => t.slice(0, 10) === today)) return say('Shopify：今日の全店の取得は済んでいる（とばす）');
   if (cont && times.some(t => t.slice(0, 10) === today && Date.now() - Date.parse(t.replace(' ', 'T') + ':00+09:00') < 2 * 3600e3)) return say('Shopify：2時間以内に取った（続きはとばす）');
   const todo = Object.entries(shops).filter(([shop]) => !cont || (prev[shop] && prev[shop][1] === 'いいえ'));
   if (cont) say(`続きの回：全部取れていない店 ${todo.map(x => x[0]).join('・') || 'なし'}`);
-  for (const [shop] of Object.entries(shops)) if (!todo.find(x => x[0] === shop) && prev[shop]) state.push(prev[shop].slice(0, 8));
+  for (const [shop] of Object.entries(shops)) if (!todo.find(x => x[0] === shop) && prev[shop]) state.push(prev[shop].slice(0, 9));
   await Promise.all(todo.map(async ([shop, root]) => {
     const byH = new Map();
-    if (cont) for (const r of await readRange(RAW, `'S_${shop}'!A2:O`)) byH.set(r[1], r);
-    const from = cont ? Number(prev[shop][7] || 0) : 0;
+    // 続きから取る店：続きの回（cont）はもちろん、前回「棚ごと」で全部取れなかった店は通常の回でも前回の結果を引き継ぐ
+    // （italist のように1回で回り切れない店が、毎朝の回のたびに最初から取り直して永遠に終わらないのを防ぐ）
+    const resume = cont || (prev[shop] && prev[shop][1] === 'いいえ' && String(prev[shop][4] || '').startsWith('棚ごと'));
+    if (resume) for (const r of await readRange(RAW, `'S_${shop}'!A2:O`)) byH.set(r[1], r);
+    let from = resume ? Number(prev[shop][7] || 0) : 0;
+    let fromPage = resume ? Number(prev[shop][8] || 1) : 1;
+    // 棚の並び順の方式が変わった初回は、記録済みの棚位置が別の棚を指すため位置だけ最初から（集めた商品は引き継ぐ）
+    if (resume && !String(prev[shop][4] || '').includes('名前順')) { from = 0; fromPage = 1; }
+    if (resume && !byH.size && from > 0) { from = 0; fromPage = 1; }   // 前の結果が読めなかったら位置も最初から
     const c = await get(`${root}/cart.js`); let cur = '';       // 店の通貨（かご情報。見る場所で変わることがある）
     try { cur = JSON.parse(c.body).currency || ''; } catch {}
     const add = ps => { for (const x of ps) if (!byH.has(x.handle)) byH.set(x.handle, rowOf(shop, root, x, cur)); };
-    let r = cont ? { st: 400, pages: 100, end: false } : await pageAll(`${root}/products.json`, add);
-    let how = '商品リスト', complete = r.end, target = byH.size, next = 0;
+    let r = resume ? { st: 400, pages: 100, end: false } : await pageAll(`${root}/products.json`, add);
+    let how = '商品リスト', complete = r.end, target = byH.size, next = 0, nextPage = 0;
     if (!r.end && r.st === 400 && r.pages >= 100) {             // 25,000件の上限に当たった
       const cols = [];
       for (let p = 1; p <= 20 && left() > 5 * 60000; p++) {
@@ -82,21 +89,29 @@ async function shopify() {
         cols.push(...cs); if (cs.length < 250) break;
       }
       target = Math.max(0, ...cols.map(x => x.products_count || 0));   // いちばん大きい棚の件数（全体はこれ以上）
-      // 25,000件以下の棚を大きい順に全部まわる（件数の目安で途中で止めない。止まるのは持ち時間だけ）
-      const use = cols.filter(x => x.products_count > 0 && x.products_count <= 25000).sort((a, b) => b.products_count - a.products_count);
-      let k = from;
-      for (; k < use.length; k++) {
+      // 25,000件以下の棚を全部まわる（件数の目安で途中で止めない。止まるのは持ち時間だけ）
+      // 並びは棚の名前順（毎回同じ並びにするため。件数順だと件数が変わるたびに並びが入れ替わり、続きの位置が別の棚を指してしまう）
+      const use = cols.filter(x => x.products_count > 0 && x.products_count <= 25000)
+        .sort((a, b) => a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0);
+      let k = from, pg = fromPage;
+      for (; k < use.length; k++, pg = 1) {
         if (left() < 4 * 60000) break;
-        await pageAll(`${root}/collections/${use[k].handle}/products.json`, add);
+        let seen = pg - 1;   // この棚で読み終わった最後のページ
+        const rr = await pageAll(`${root}/collections/${use[k].handle}/products.json`, ps => { seen++; add(ps); }, pg);
+        // 棚の途中で止まったら、その棚の途中から再開する（終わったことにしない）。
+        // ただし Shopify の上限（応答400）の棚と、最初のページ自体が読めなかった棚は、この回は飛ばして次へ進む
+        // （1つの棚の異常で後ろの棚全部が止まるのを防ぐ。飛ばした棚は、次の1周で取り直す）
+        if (!rr.end && rr.st !== 400 && !(seen < pg && rr.st !== null)) { pg = seen + 1; break; }
       }
-      how = `棚ごと（25,000件以下の棚 ${use.length}棚のうち${k}棚目まで）`; complete = k >= use.length; next = complete ? 0 : k;
+      how = `棚ごと（25,000件以下の棚 ${use.length}棚のうち${k}棚目まで・名前順）`;
+      complete = k >= use.length; next = complete ? 0 : k; nextPage = complete ? 0 : pg;
     }
     const rows = [...byH.values()];
     if (RAW && rows.length) await inOrder(() => replaceAll(RAW, 'S_' + shop, H, rows));
     sum.push([shop, r.st, rows.length, target, cur, how, complete]);
-    state.push([shop, complete ? 'はい' : 'いいえ', rows.length, target, how, cur, jst(), next]);
+    state.push([shop, complete ? 'はい' : 'いいえ', rows.length, target, how, cur, jst(), next, nextPage]);
   }));
-  if (RAW) await inOrder(() => replaceAll(RAW, '状態', ['店', '全部取れた', '取れた件数', '全体の目安', '取り方', '通貨', '時刻(JST)', '次の棚'], state));
+  if (RAW) await inOrder(() => replaceAll(RAW, '状態', ['店', '全部取れた', '取れた件数', '全体の目安', '取り方', '通貨', '時刻(JST)', '次の棚', '次の棚のページ'], state));
   for (const [s, st, n, target, cur, how, complete] of sum)
     say(`${s}：応答 ${st}・商品 ${n}件（目安 ${target}件・${complete ? '全部' : '一部'}）・${how}・通貨 ${cur || '不明'}`);
   say(`合計 ${sum.reduce((a, x) => a + x[2], 0)}件`);
