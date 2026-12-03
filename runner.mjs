@@ -207,19 +207,19 @@ async function pages() {
   const out = [];
   await Promise.all(Object.entries(sitemap).filter(([k]) => !k.startsWith('_')).map(async ([shop, cfg]) => {
     const urls = await productUrls(cfg); let i = cur[shop] || 0; if (i >= urls.length) i = 0;
-    const start = i; const rows = []; const st = {};
+    const start = i; const rows = []; const st = {}; let skip403 = 0, c403 = 0; // 403で飛ばした件数・403の連続回数
     while (i < urls.length && left() > 3 * 60000) {
       const g = await get(urls[i]); st[g.st] = (st[g.st] || 0) + 1;
-      if (g.st === 403 || g.st === 429) break;
+      if (g.st === 403) { if (++c403 > 20) break; skip403++; i++; await sleep(1500); continue; } else c403 = 0; if (g.st === 429) break; // 403はそのURLだけ飛ばす（連続20回超で中断）
       if (g.st === 200) { const x = ldPick(g.body); rows.push([shop, urls[i], x.brand, x.name, x.sku, x.price, x.cur, x.avail, jst()]); }
       i++; await sleep(1500);
     }
     const lap = i >= urls.length;
     if (RAW && rows.length) await inOrder(() => (start === 0 ? replaceAll : append)(RAW, 'S2_' + shop, H, rows));
-    out.push([shop, lap ? 0 : i, urls.length, rows.length, rows.filter(r => r[5]).length, JSON.stringify(st), jst()]);
+    out.push([shop, lap ? 0 : i, urls.length, rows.length, rows.filter(r => r[5]).length, JSON.stringify(st), jst(), skip403]);
   }));
-  if (RAW) await inOrder(() => replaceAll(RAW, 'サイトマップの進み', ['店', '次に読む位置', '商品ページの数', 'この回に読んだ', '値段が取れた', '応答の番号別', '時刻(JST)'], out));
-  for (const [s, i, n, r, p, st] of out) say(`${s}：商品ページ ${n}件のうち この回 ${r}件（値段あり ${p}件・応答 ${st}）・次は ${i}件目から`);
+  if (RAW) await inOrder(() => replaceAll(RAW, 'サイトマップの進み', ['店', '次に読む位置', '商品ページの数', 'この回に読んだ', '値段が取れた', '応答の番号別', '時刻(JST)', '403で飛ばした'], out));
+  for (const [s, i, n, r, p, st, , sk] of out) say(`${s}：商品ページ ${n}件のうち この回 ${r}件（値段あり ${p}件・応答 ${st}・403で飛ばした ${sk}件）・次は ${i}件目から`);
 }
 
 // ===== Step 2（出品中の毎晩の見直し）の取得：正本シート「Step2 対象」の続きを BUYMA で取り、「Step2 取得（GitHub）」へ書く =====
