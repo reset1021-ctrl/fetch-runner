@@ -4,7 +4,8 @@
 // 店ごとに間をあける（BUYMA 2.5秒・ほか 1.5秒）。403・429 の店はその回は止める（回避しない）。
 // 公開される記録には件数と応答の番号だけを出す。
 import fs from 'node:fs';
-import { replaceAll, append, readCol, readRange } from './sheets.mjs';
+import { replaceAll, append, readCol, readRange, writeInPlace } from './sheets.mjs';
+import { INCREMENTAL_SHOPS, runIncremental } from './incremental.mjs';
 import { lnccCode } from './lncc-code.mjs';
 
 const SHEET = process.env.SHEET_ID;          // BUYMAの結果を書く表（候補プール）
@@ -221,24 +222,34 @@ async function pages() {
   const H = ['店', 'URL', 'ブランド', '商品名', '品番(sku/mpn)', '値段', '通貨', '在庫', '取得時刻(JST)', '品番全文(Code)', '検索キー', '店内コード'];
   const cur = Object.fromEntries((RAW ? await readRange(RAW, "'サイトマップの進み'!A2:B") : []).map(r => [r[0], Number(r[1] || 0)]));
   const out = [];
-  await Promise.all(Object.entries(sitemap).filter(([k]) => !k.startsWith('_')).map(async ([shop, cfg]) => {
+  // THEBS / LN-CC は差分収集（一覧で値段・新着・消滅、商品ページは新着と埋め直しだけ、台帳は別シート）。
+  // 台帳シートが未設定の間は今までどおり全店を旧巡回する（コードだけ先に入れても挙動が変わらない）
+  const LEDGER = process.env.LEDGER_SHEET_ID;
+  const inc = LEDGER && RAW ? INCREMENTAL_SHOPS.filter(s => s in sitemap) : [];
+  if (!inc.length) say('差分収集：LEDGER_SHEET_ID 未設定のため THEBS / LN-CC も旧巡回のまま');
+  const incJobs = inc.map(shop => runIncremental(shop,
+    { get, sleep, left, jst, say, inOrder, RAW, LEDGER, readRange, replaceAll, writeInPlace, S2_H: H })
+    .then(r => out.push(r))
+    .catch(e => { say(`${shop}：★差分収集が止まった（${String(e && e.message || e).slice(0, 160)}）。台帳は消していない。次の回で続きから`); out.push([shop, 0, 0, 0, 0, '{}', jst(), 0]); }));
+  await Promise.all(Object.entries(sitemap).filter(([k]) => !k.startsWith('_') && !inc.includes(k)).map(async ([shop, cfg]) => {
     const urls = await productUrls(cfg); let i = cur[shop] || 0; if (i >= urls.length) i = 0;
     const start = i; const rows = []; const st = {}; let skip403 = 0, c403 = 0; // 403で飛ばした件数・403の連続回数
     while (i < urls.length && left() > 3 * 60000) {
       const g = await get(urls[i]); st[g.st] = (st[g.st] || 0) + 1;
       if (g.st === 403) { if (++c403 > 20) break; skip403++; i++; await sleep(1500); continue; } else c403 = 0; if (g.st === 429) break; // 403はそのURLだけ飛ばす（連続20回超で中断）
       if (g.st === 200) {
-                const x = ldPick(g.body);
-                // LN-CCだけ本文Codeを足す（JSON-LDのskuは店内コードなので品番に使わない）。他店は空のまま
-                const c = shop === 'LN-CC' ? lnccCode(g.body, urls[i]) : { codeFull: '', searchKey: '', internalId: '' };
-                rows.push([shop, urls[i], x.brand, x.name, x.sku, x.price, x.cur, x.avail, jst(), c.codeFull, c.searchKey, c.internalId]);
+        const x = ldPick(g.body);
+        // LN-CCだけ本文Codeを足す（JSON-LDのskuは店内コードなので品番に使わない）。他店は空のまま
+        const c = shop === 'LN-CC' ? lnccCode(g.body, urls[i]) : { codeFull: '', searchKey: '', internalId: '' };
+        rows.push([shop, urls[i], x.brand, x.name, x.sku, x.price, x.cur, x.avail, jst(), c.codeFull, c.searchKey, c.internalId]);
       }
-            i++; await sleep(1500);
-      }
+      i++; await sleep(1500);
+    }
     const lap = i >= urls.length;
     if (RAW && rows.length) await inOrder(() => (start === 0 ? replaceAll : append)(RAW, 'S2_' + shop, H, rows));
     out.push([shop, lap ? 0 : i, urls.length, rows.length, rows.filter(r => r[5]).length, JSON.stringify(st), jst(), skip403]);
   }));
+  await Promise.all(incJobs);
   if (RAW) await inOrder(() => replaceAll(RAW, 'サイトマップの進み', ['店', '次に読む位置', '商品ページの数', 'この回に読んだ', '値段が取れた', '応答の番号別', '時刻(JST)', '403で飛ばした'], out));
   for (const [s, i, n, r, p, st, , sk] of out) say(`${s}：商品ページ ${n}件のうち この回 ${r}件（値段あり ${p}件・応答 ${st}・403で飛ばした ${sk}件）・次は ${i}件目から`);
 }
