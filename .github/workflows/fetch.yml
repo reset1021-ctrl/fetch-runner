@@ -47,7 +47,7 @@ jobs:
           elif [ "$SCH" = '13 18 * * *' ]; then modes='["shopify"]'
           elif [ "$SCH" = '13 2 * * *' ] || [ "$SCH" = '13 10 * * *' ]; then modes='["shopify"]'; part=cont
           elif [ "$EV" = workflow_dispatch ]; then
-            [ "$H" = 03 ] && modes='["pages"],"shopify"]';
+            [ "$H" = 03 ] && modes='["pages","shopify"]';
             { [ "$H" = 11 ] || [ "$H" = 19 ]; } && { modes='["pages","shopify"]'; part=cont; }
           fi
           echo "modes=$modes" >> "$GITHUB_OUTPUT"; echo "part=$part" >> "$GITHUB_OUTPUT"
