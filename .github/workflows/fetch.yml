@@ -41,13 +41,14 @@ jobs:
           PART: ${{ inputs.part }}
         run: |
           H=$(TZ=Asia/Tokyo date +%H)
-          modes='["buyma","pages","step2"]'; part=''
+          # 12/08：BUYMA は GitHub のサーバーからの検索に 404 を返すため、鎖から buyma・step2 を外した（コードは残す。BUYMA の確認は Muse のサーバーで回す）
+          modes='["pages"]'; part=''
           if [ "$EV" = workflow_dispatch ] && [ "$MODE" != hourly ]; then modes="[\"$MODE\"]"; part="$PART"
           elif [ "$SCH" = '13 18 * * *' ]; then modes='["shopify"]'
           elif [ "$SCH" = '13 2 * * *' ] || [ "$SCH" = '13 10 * * *' ]; then modes='["shopify"]'; part=cont
           elif [ "$EV" = workflow_dispatch ]; then
-            [ "$H" = 03 ] && modes='["buyma","pages","step2","shopify"]'
-            { [ "$H" = 11 ] || [ "$H" = 19 ]; } && { modes='["buyma","pages","step2","shopify"]'; part=cont; }
+            [ "$H" = 03 ] && modes='["pages"],"shopify"]';
+            { [ "$H" = 11 ] || [ "$H" = 19 ]; } && { modes='["pages","shopify"]'; part=cont; }
           fi
           echo "modes=$modes" >> "$GITHUB_OUTPUT"; echo "part=$part" >> "$GITHUB_OUTPUT"
           echo "日本時間 ${H}時台：$modes $part"
