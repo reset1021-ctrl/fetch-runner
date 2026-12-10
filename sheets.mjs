@@ -35,6 +35,21 @@ export async function readCol(id, title, header) {
   const r = await api.spreadsheets.values.get({ spreadsheetId: id, range: `'${title}'!A2:A` });
   return (r.data.values || []).flat().map(String).filter(Boolean);
 }
+// 台帳用：clear せずに、見出し＋行を同じ場所へ上書きする。replaceAll と違い、途中で落ちても
+// 「消えたまま」の瞬間が無い（行の並びは呼び側が安定させ、増えた分は末尾に付く）。
+// 行数が減る用途には使わないこと（古い末尾行が残る）。台帳は増えるだけなのでこれで足りる
+export async function writeInPlace(id, title, header, rows) {
+  await ensureTab(id, title);
+  const all = [header, ...rows];
+  const meta = await api.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties' });
+  const p = meta.data.sheets.find(s => s.properties.title === title).properties;
+  if ((p.gridProperties.rowCount || 0) < all.length + 1 || (p.gridProperties.columnCount || 0) < header.length)
+    await api.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests: [{ updateSheetProperties: {
+      properties: { sheetId: p.sheetId, gridProperties: { rowCount: Math.max(all.length + 1, p.gridProperties.rowCount || 0), columnCount: Math.max(header.length, p.gridProperties.columnCount || 0), frozenRowCount: 1 } },
+      fields: 'gridProperties(rowCount,columnCount,frozenRowCount)' } }] } });
+  for (let i = 0; i < all.length; i += 10000)
+    await api.spreadsheets.values.update({ spreadsheetId: id, range: `'${title}'!A${i + 1}`, valueInputOption: 'RAW', requestBody: { values: all.slice(i, i + 10000) } });
+}
 export async function readRange(id, range) {
   try { const r = await api.spreadsheets.values.get({ spreadsheetId: id, range }); return r.data.values || []; } catch { return []; }
 }
