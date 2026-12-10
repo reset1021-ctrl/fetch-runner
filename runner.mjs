@@ -5,6 +5,7 @@
 // 公開される記録には件数と応答の番号だけを出す。
 import fs from 'node:fs';
 import { replaceAll, append, readCol, readRange } from './sheets.mjs';
+import { lnccCode } from './lncc-code.mjs';
 
 const SHEET = process.env.SHEET_ID;          // BUYMAの結果を書く表（候補プール）
 const RAW = process.env.RAW_SHEET_ID;         // Shopify全商品を書く表（大きいので別の表）
@@ -217,7 +218,7 @@ function ldPick(html) {
 }
 async function pages() {
   const { sitemap } = JSON.parse(fs.readFileSync('shops.json', 'utf8'));
-  const H = ['店', 'URL', 'ブランド', '商品名', '品番(sku/mpn)', '値段', '通貨', '在庫', '取得時刻(JST)'];
+  const H = ['店', 'URL', 'ブランド', '商品名', '品番(sku/mpn)', '値段', '通貨', '在庫', '取得時刻(JST)', '品番全文(Code)', '検索キー', '店内コード'];
   const cur = Object.fromEntries((RAW ? await readRange(RAW, "'サイトマップの進み'!A2:B") : []).map(r => [r[0], Number(r[1] || 0)]));
   const out = [];
   await Promise.all(Object.entries(sitemap).filter(([k]) => !k.startsWith('_')).map(async ([shop, cfg]) => {
@@ -226,9 +227,14 @@ async function pages() {
     while (i < urls.length && left() > 3 * 60000) {
       const g = await get(urls[i]); st[g.st] = (st[g.st] || 0) + 1;
       if (g.st === 403) { if (++c403 > 20) break; skip403++; i++; await sleep(1500); continue; } else c403 = 0; if (g.st === 429) break; // 403はそのURLだけ飛ばす（連続20回超で中断）
-      if (g.st === 200) { const x = ldPick(g.body); rows.push([shop, urls[i], x.brand, x.name, x.sku, x.price, x.cur, x.avail, jst()]); }
-      i++; await sleep(1500);
-    }
+      if (g.st === 200) {
+                const x = ldPick(g.body);
+                // LN-CCだけ本文Codeを足す（JSON-LDのskuは店内コードなので品番に使わない）。他店は空のまま
+                const c = shop === 'LN-CC' ? lnccCode(g.body, urls[i]) : { codeFull: '', searchKey: '', internalId: '' };
+                rows.push([shop, urls[i], x.brand, x.name, x.sku, x.price, x.cur, x.avail, jst(), c.codeFull, c.searchKey, c.internalId]);
+      }
+            i++; await sleep(1500);
+      }
     const lap = i >= urls.length;
     if (RAW && rows.length) await inOrder(() => (start === 0 ? replaceAll : append)(RAW, 'S2_' + shop, H, rows));
     out.push([shop, lap ? 0 : i, urls.length, rows.length, rows.filter(r => r[5]).length, JSON.stringify(st), jst(), skip403]);
