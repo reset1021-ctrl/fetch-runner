@@ -21,7 +21,6 @@
   },
   "sitemap": {
     "_説明": "Shopifyではない店。サイトマップの商品ページを1時間ごとに順番に読み、1周したら最初から。",
-    "shopbop": "https://www.shopbop.com",
     "LN-CC": {
       "root": "https://www.ln-cc.com",
       "index": "https://www.ln-cc.com/sitemap_index.xml",
@@ -36,7 +35,6 @@
       ],
       "_": "イタリア語版の商品サイトマップだけ（言語違いの重複を除く）"
     },
-    "MODA_OPERANDI": "https://www.modaoperandi.com",
     "SneakerDistrict": "https://www.sneakerdistrict.com"
   }
 }
