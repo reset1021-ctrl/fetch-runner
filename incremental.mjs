@@ -225,6 +225,7 @@ export async function runIncremental(shop, ctx) {
   try {
     const want = new Set((await ctx.readRange(process.env.MASTER_ID || '', "'新規出品候補'!F2:Z"))
       .filter(r => r[0] === shop && r[20]).map(r => String(r[20]).trim()));
+    try { (await ctx.readRange(process.env.RAW_SHEET_ID || '', "'補足が要るURL'!A2:B")).forEach(r => { if (r[0] === shop && r[1]) want.add(String(r[1]).trim()); }); } catch { }
     const pq = [...ledger.values()].filter(o => want.has(String(o.url).trim()) && !o.productAt
       && o.status !== DEAD && memoNum(o, '失敗') < 3);
     for (const o of pq) {

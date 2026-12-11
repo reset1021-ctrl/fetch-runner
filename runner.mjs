@@ -332,7 +332,9 @@ async function step2() {
 async function cand() {
   const MID = process.env.MASTER_ID; if (!MID || !RAW) return say('候補の補足：設定が無い');
   const rows = await readRange(MID, "'新規出品候補'!F2:Z");
-  const urls = [...new Set(rows.filter(r => r[0] && !['THEBS', 'LN-CC'].includes(r[0]) && /\/products\//.test(r[20] || '')).map(r => r[0] + '\t' + String(r[20]).split('?')[0]))];
+  // 12/12 Apps Script が書く「補足が要るURL」（入口の行の分も入る）も対象にする
+  let more = []; try { more = (await readRange(RAW, "'補足が要るURL'!A2:B")).map(r => { const x = []; x[0] = r[0]; x[20] = r[1]; return x; }); } catch { }
+  const urls = [...new Set(rows.concat(more).filter(r => r[0] && !['THEBS', 'LN-CC'].includes(r[0]) && /\/products\//.test(r[20] || '')).map(r => r[0] + '\t' + String(r[20]).split('?')[0]))];
   const H = ['URL', '店', '画像URL(最大4・空白区切り)', '在庫サイズ', '色', '取得時刻(JST)', '応答', '種類・タグ'];
   const out = []; const st = {};
   for (const k of urls) {
