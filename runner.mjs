@@ -38,7 +38,8 @@ const rowOf = (shop, root, x, cur) => {
   return [shop, x.handle, x.vendor || '', String(x.title || '').slice(0, 120), x.product_type || '', (x.tags || []).slice(0, 15).join(','),
     vs.map(v => v.sku).filter(Boolean).slice(0, 10).join(','), av.length ? Math.min(...av.map(v => +v.price)) : '',
     av.length ? Math.max(...av.map(v => +v.price)) : '', Math.max(0, ...vs.map(v => +(v.compare_at_price || v.price))),
-    av.map(v => v.option1).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, jst(), cur];
+    av.map(v => v.option1).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, jst(), cur,
+    (x.images || []).map(i => i && i.src).filter(Boolean).slice(0, 4).join(' ')];   // 2026-12-11 送信用JSONの自動作成用に画像URL（最大4枚・空白区切り）を足した
 };
 async function pageAll(base, onPage, startPage = 1) {   // 1つの一覧を startPage から最後まで（または100ページまで）
   let pages = 0, st = null;
@@ -54,7 +55,7 @@ async function pageAll(base, onPage, startPage = 1) {   // 1つの一覧を star
 }
 async function shopify() {
   const { shopify: shops } = JSON.parse(fs.readFileSync('shops.json', 'utf8'));
-  const H = ['店', 'handle', 'ブランド', '商品名', '種類', 'タグ', 'SKU', '最安', '最高', '定価', '在庫サイズ', '在庫', 'URL', '取得時刻(JST)', '通貨'];
+  const H = ['店', 'handle', 'ブランド', '商品名', '種類', 'タグ', 'SKU', '最安', '最高', '定価', '在庫サイズ', '在庫', 'URL', '取得時刻(JST)', '通貨', '画像URL(最大4・空白区切り)'];
   const sum = []; const state = [];
   // 続きの回（PART=cont、11:13・19:13）：前の回で全部取れなかった店だけ、前の結果に足しながら残りの棚を取る
   const cont = process.env.PART === 'cont';
@@ -71,7 +72,7 @@ async function shopify() {
     // 続きから取る店：続きの回（cont）はもちろん、前回「棚ごと」で全部取れなかった店は通常の回でも前回の結果を引き継ぐ
     // （italist のように1回で回り切れない店が、毎朝の回のたびに最初から取り直して永遠に終わらないのを防ぐ）
     const resume = cont || (prev[shop] && prev[shop][1] === 'いいえ' && String(prev[shop][4] || '').startsWith('棚ごと'));
-    if (resume) for (const r of await readRange(RAW, `'S_${shop}'!A2:O`)) byH.set(r[1], r);
+    if (resume) for (const r of await readRange(RAW, `'S_${shop}'!A2:P`)) byH.set(r[1], r);
     let from = resume ? Number(prev[shop][7] || 0) : 0;
     let fromPage = resume ? Number(prev[shop][8] || 1) : 1;
     // 棚の並び順の方式が変わった初回は、記録済みの棚位置が別の棚を指すため位置だけ最初から（集めた商品は引き継ぐ）
