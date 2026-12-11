@@ -11,6 +11,7 @@ on:
     - cron: '13 2 * * *'
     - cron: '13 10 * * *'
     - cron: '7 * * * *'
+    - cron: '22,52 * * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -44,6 +45,7 @@ jobs:
           # 12/08：BUYMA は GitHub のサーバーからの検索に 404 を返すため、鎖から buyma・step2 を外した（コードは残す。BUYMA の確認は Muse のサーバーで回す）
           modes='["pages"]'; part=''
           if [ "$EV" = workflow_dispatch ] && [ "$MODE" != hourly ]; then modes="[\"$MODE\"]"; part="$PART"
+          elif [ "$SCH" = '22,52 * * * *' ]; then modes='["cand"]'   # 12/12 補足集めを30分ごと（組み立て待ちを短くする）
           elif [ "$SCH" = '13 18 * * *' ]; then modes='["shopify"]'
           elif [ "$SCH" = '13 2 * * *' ] || [ "$SCH" = '13 10 * * *' ]; then modes='["shopify"]'; part=cont
           elif [ "$EV" = workflow_dispatch ]; then
