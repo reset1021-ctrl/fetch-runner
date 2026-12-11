@@ -30,10 +30,25 @@ jobs:
       - run: node runner.mjs send
         env:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+      # 12/12 08:40 補足集め（cand）を送信の待ち時間の中で30分に1回まわす（cronが動かないため）
+      - name: cand
+        if: always()
+        continue-on-error: true
+        run: |
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+          M=$(date +%M); M=$((10#$M))
+          if [ $((M % 30)) -lt 10 ]; then timeout 420 node runner.mjs cand || true; fi
+        env:
+          SHEET_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
+          MAX_MIN: '50'
       - name: next
         if: always()
         run: |
-          sleep 540
+          W=$((540 - ($(date +%s) - ${T0:-$(date +%s)})))
+          if [ "$W" -gt 0 ]; then sleep "$W"; fi
           gh workflow run send.yml -R "$GITHUB_REPOSITORY" --ref main
         env:
           GH_TOKEN: ${{ github.token }}
