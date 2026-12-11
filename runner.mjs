@@ -357,7 +357,19 @@ async function cand() {
   say(`候補の補足：対象 ${urls.length}件のうち ${out.length}件を開いた（応答 ${JSON.stringify(st)}・画像あり ${out.filter(r => r[2]).length}件）`);
 }
 
+
+// ===== BUYMA出品APIにGitHubから届くかの確認（2026-12-11 Claude）。鍵は付けない（中身の無い要求で、応答の種類だけ見る）
+async function apitest() {
+  for (const [m, u] of [['GET', 'https://personal-shopper-api.buyma.com/api/v1/products.json'], ['POST', 'https://personal-shopper-api.buyma.com/api/v1/products.json']]) {
+    try {
+      const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: m === 'POST' ? '{}' : undefined, signal: AbortSignal.timeout(20000) });
+      const t = (await r.text()).slice(0, 200).replace(/\s+/g, ' ');
+      say(`出品API ${m}：応答 ${r.status}／server=${r.headers.get('server') || ''}／${t}`);
+    } catch (e) { say(`出品API ${m}：通信エラー ${String(e).slice(0, 120)}`); }
+  }
+}
+
 const mode = process.argv[2] || 'buyma';
-(mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
+(mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
   .then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n'))
   .catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
