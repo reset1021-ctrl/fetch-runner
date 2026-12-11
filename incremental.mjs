@@ -141,10 +141,10 @@ export function queueOf(ledger, shop) {
 }
 
 // S2_<店> の1行（既存12列）。E列の意味は店ごとに現行のまま:
-//   LN-CC E=店内コード（JSON-LD skuだった物）・J=品番全文・K=検索キー・L=店内コード
+//   LN-CC E=検索キー（品番）・J=品番全文・K=検索キー・L=店内コード
 //   THEBS E=品番(Designer ID)・J/K=空（現行のまま）・L=node_id（追加。既存列の意味は変えていない）
 export const s2Row = (shop, o) => shop === 'LN-CC'
-  ? [shop, o.url, o.brand, o.name, o.id, o.price, o.currency, o.avail, o.priceAt || o.firstAt, o.codeFull, o.searchKey, o.id]
+  ? [shop, o.url, o.brand, o.name, o.searchKey || '', o.price, o.currency, o.avail, o.priceAt || o.firstAt, o.codeFull, o.searchKey, o.id]
   : [shop, o.url, o.brand, o.name, o.sku, o.price, o.currency, o.avail, o.priceAt || o.firstAt, '', '', o.id];
 export const s2Rows = (ledger, shop) => [...ledger.values()]
   .filter(o => o.status === LIVE || o.status === SEED).map(o => s2Row(shop, o));
@@ -173,8 +173,8 @@ export function seedFromS2(ledger, rows, shop) {
 // ================= 実行（1店・1回） =================
 // ctx = { get, sleep, left, jst, say, inOrder, RAW, LEDGER, readRange, replaceAll, writeInPlace, S2_H }
 export async function runIncremental(shop, ctx) {
-  const cfg = SHOPS[shop]; const st = {}; let fetched = 0, priced = 0, note = '';
-  const progress = (pos, total) => [shop, pos, total, fetched, priced, JSON.stringify(st), ctx.jst(), 0];
+  const cfg = SHOPS[shop]; const st = {}; let fetched = 0, priced = 0, note = '', codeHit = 0;
+  const progress = (pos, total) => [shop, pos, total, fetched, priced, JSON.stringify(st), ctx.jst(), 0, codeHit];
 
   // --- 状態と台帳を読む ---
   const stateRows = await ctx.readRange(ctx.LEDGER, "'台帳の進み'!A2:C");
@@ -235,7 +235,7 @@ export async function runIncremental(shop, ctx) {
       if (g.st === 404) { o.status = DEAD; setMemo(o, '404=' + ctx.jst().slice(0, 10)); continue; }
       const it = g.st === 200 ? cfg.product(g.body, o.url) : null;
       if (!it || it.id !== o.id) { setMemo(o, `失敗=${memoNum(o, '失敗') + 1}`); continue; }
-      mergeProduct(ledger, it, ctx.jst()); prioOpened++;
+      mergeProduct(ledger, it, ctx.jst()); prioOpened++; if (it.searchKey) codeHit++;
     }
     if (want.size) note += `出品候補の商品ページ ${prioOpened}/${pq.length}件・`;
   } catch (e) { note += `出品候補の読み込み失敗(${String(e.message || e).slice(0, 60)})・`; }
@@ -290,7 +290,7 @@ export async function runIncremental(shop, ctx) {
       if (g.st === 404) { o.status = DEAD; setMemo(o, '404=' + ctx.jst().slice(0, 10)); continue; }
       const it = g.st === 200 ? cfg.product(g.body, o.url) : null;
       if (!it || it.id !== o.id) { setMemo(o, `失敗=${memoNum(o, '失敗') + 1}`); continue; }
-      mergeProduct(ledger, it, ctx.jst()); opened++; if (it.price) priced++;
+      mergeProduct(ledger, it, ctx.jst()); opened++; if (it.searchKey) codeHit++; if (it.price) priced++;
     }
     if (opened && Date.now() - S.lastS2Ms > 6 * 3600e3 && S.lap > 0) S.s2Due = true;
   } else if (S.cur) queueLeft = queueOf(ledger, shop).length;
@@ -318,7 +318,7 @@ export async function runIncremental(shop, ctx) {
     + (lapEnded ? `・一覧${lapEnded.lap}周目完了 ${lapEnded.pages}枚/現存 ${lapEnded.seen}件/一覧外確定 ${lapEnded.gone}件`
       + (lapEnded.complete ? '' : `（★不完全な周。失敗入口 ${lapEnded.failed.join(',')} → 消滅は数えていない）`) : '')
     + (S.cur ? `・一覧${S.cur.lap}周目の途中（入口 ${S.cur.entry + 1}/${cfg.entries.length}・${S.cur.done}枚済み）` : '')
-    + `・商品ページ ${opened}件（残りキュー ${queueLeft}件）・この回の取得 ${fetched}件 ${JSON.stringify(st)}${s2note}`
+    + `・商品ページ ${opened}件（残りキュー ${queueLeft}件）・本文Code取得 ${codeHit}件・この回の取得 ${fetched}件 ${JSON.stringify(st)}${s2note}`
     + (stopped ? `・★${stopped}` : ''));
   return progress(S.cur ? S.cur.done : 0, S.cur ? S.cur.total : ledger.size);
 }

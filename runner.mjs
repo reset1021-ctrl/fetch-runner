@@ -231,29 +231,32 @@ async function pages() {
   const incJobs = inc.map(shop => runIncremental(shop,
     { get, sleep, left, jst, say, inOrder, RAW, LEDGER, readRange, replaceAll, writeInPlace, S2_H: H })
     .then(r => out.push(r))
-    .catch(e => { say(`${shop}：★差分収集が止まった（${String(e && e.message || e).slice(0, 160)}）。台帳は消していない。次の回で続きから`); out.push([shop, 0, 0, 0, 0, '{}', jst(), 0]); }));
+    .catch(e => { say(`${shop}：★差分収集が止まった（${String(e && e.message || e).slice(0, 160)}）。台帳は消していない。次の回で続きから`); out.push([shop, 0, 0, 0, 0, '{}', jst(), 0, 0]); }));
   await Promise.all(Object.entries(sitemap).filter(([k]) => !k.startsWith('_') && !inc.includes(k)).map(async ([shop, cfg]) => {
     const urls = await productUrls(cfg); let i = cur[shop] || 0; if (i >= urls.length) i = 0;
     const start = i; const rows = []; const st = {}; let skip403 = 0, c403 = 0; // 403で飛ばした件数・403の連続回数
+    const isLncc = /ln-?cc/i.test(shop) || /ln-cc\.com/i.test(typeof cfg === 'string' ? cfg : (cfg.root || cfg.index || ''));
+    let codeHit = 0; // 本文Code取得件数（反映確認用）
     while (i < urls.length && left() > 3 * 60000) {
       const g = await get(urls[i]); st[g.st] = (st[g.st] || 0) + 1;
       if (g.st === 403) { if (++c403 > 20) break; skip403++; i++; await sleep(1500); continue; } else c403 = 0; if (g.st === 429) break; // 403はそのURLだけ飛ばす（連続20回超で中断）
       if (g.st === 200) {
         const x = ldPick(g.body);
         // LN-CCだけ本文Codeを足す（JSON-LDのskuは店内コードなので品番に使わない）。他店は空のまま
-        const c = shop === 'LN-CC' ? lnccCode(g.body, urls[i]) : { codeFull: '', searchKey: '', internalId: '' };
-        rows.push([shop, urls[i], x.brand, x.name, x.sku, x.price, x.cur, x.avail, jst(), c.codeFull, c.searchKey, c.internalId]);
+        const c = isLncc ? lnccCode(g.body, urls[i]) : { codeFull: '', searchKey: '', internalId: '' };
+        if (c.searchKey) codeHit++;
+        rows.push([shop, urls[i], x.brand, x.name, isLncc ? c.searchKey : x.sku, x.price, x.cur, x.avail, jst(), c.codeFull, c.searchKey, c.internalId]);
       }
       i++; await sleep(1500);
     }
     const lap = i >= urls.length;
     if (RAW && rows.length) await inOrder(() => (start === 0 ? replaceAll : append)(RAW, 'S2_' + shop, H, rows));
-    out.push([shop, lap ? 0 : i, urls.length, rows.length, rows.filter(r => r[5]).length, JSON.stringify(st), jst(), skip403]);
+    out.push([shop, lap ? 0 : i, urls.length, rows.length, rows.filter(r => r[5]).length, JSON.stringify(st), jst(), skip403, codeHit]);
   }));
   await Promise.all(incJobs);
-  if (RAW) await inOrder(() => replaceAll(RAW, 'サイトマップの進み', ['店', '次に読む位置', '商品ページの数', 'この回に読んだ', '値段が取れた', '応答の番号別', '時刻(JST)', '403で飛ばした'], out));
+  if (RAW) await inOrder(() => replaceAll(RAW, 'サイトマップの進み', ['店', '次に読む位置', '商品ページの数', 'この回に読んだ', '値段が取れた', '応答の番号別', '時刻(JST)', '403で飛ばした', '本文Code取得'], out));
   try { await cand(); } catch (e) { say('候補の補足：止まった（' + String(e && e.message || e).slice(0, 120) + '）'); }
-  for (const [s, i, n, r, p, st, , sk] of out) say(`${s}：商品ページ ${n}件のうち この回 ${r}件（値段あり ${p}件・応答 ${st}・403で飛ばした ${sk}件）・次は ${i}件目から`);
+  for (const [s, i, n, r, p, st, , sk, ch] of out) say(`${s}：商品ページ ${n}件のうち この回 ${r}件（値段あり ${p}件・応答 ${st}・403で飛ばした ${sk}件・本文Code取得 ${ch || 0}件）・次は ${i}件目から`);
 }
 
 // ===== Step 2（出品中の毎晩の見直し）の取得：正本シート「Step2 対象」の続きを BUYMA で取り、「Step2 取得（GitHub）」へ書く =====

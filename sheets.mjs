@@ -28,6 +28,15 @@ export async function replaceAll(id, title, header, rows) {
 export async function append(id, title, header, rows) {
   if (!rows.length) return;
   await ensureTab(id, title, header);
+  const width = Math.max(header ? header.length : 0, ...rows.map(r => r.length));
+  const meta = await api.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties' });
+  const sh = meta.data.sheets.find(x => x.properties.title === title);
+  if (sh && (sh.properties.gridProperties.columnCount || 0) < width) {
+    await api.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests: [{ updateSheetProperties: {
+      properties: { sheetId: sh.properties.sheetId, gridProperties: { columnCount: width } },
+      fields: 'gridProperties.columnCount' } }] } });
+    if (header) await api.spreadsheets.values.update({ spreadsheetId: id, range: `'${title}'!A1`, valueInputOption: 'RAW', requestBody: { values: [header] } });
+  }
   await api.spreadsheets.values.append({ spreadsheetId: id, range: `'${title}'!A1`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: rows } });
 }
 export async function readCol(id, title, header) {
