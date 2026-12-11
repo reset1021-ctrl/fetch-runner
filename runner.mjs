@@ -380,6 +380,7 @@ async function send() {
   try { const r = await fetch(`${url}?op=ghjobs&n=20&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); job = JSON.parse(await r.text()); }
   catch (e) { return say('送信：受け口から仕事をもらえなかった（' + String(e && e.name || 'error') + '）'); }
   if (job.halt) return say('送信：停止中の札が立っているので送らない');
+  if (job.reset !== undefined) say('送信：止まった行の戻し ' + String(job.reset).slice(0, 120));
   const jobs = job.jobs || []; if (!jobs.length) return say('送信：送る分なし');
   const results = []; const st = {};
   for (const j of jobs) {
