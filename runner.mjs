@@ -369,7 +369,43 @@ async function apitest() {
   }
 }
 
+
+// ===== 出品の送信（2026-12-11 陽貴さん承認）。合言葉は RAW の隠しタブ（持ち主とサービスアカウントだけが開ける）から読む。
+// 合言葉・鍵・受け口のアドレスは絶対に記録へ出さない（公開リポジトリ）
+async function send() {
+  const kv = await readRange(RAW, "'送信の合言葉'!A1:A2");
+  const key = (kv[0] || [])[0], url = (kv[1] || [])[0];
+  if (!key || !url) return say('送信：合言葉がまだ置かれていない（Apps Script の次の回で置かれる）');
+  let job;
+  try { const r = await fetch(`${url}?op=ghjobs&n=20&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); job = JSON.parse(await r.text()); }
+  catch (e) { return say('送信：受け口から仕事をもらえなかった（' + String(e && e.name || 'error') + '）'); }
+  if (job.halt) return say('送信：停止中の札が立っているので送らない');
+  const jobs = job.jobs || []; if (!jobs.length) return say('送信：送る分なし');
+  const results = []; const st = {};
+  for (const j of jobs) {
+    let code = 0, uid = '', err = '';
+    for (let t = 0; t < 3; t++) {
+      try {
+        const r = await fetch('https://personal-shopper-api.buyma.com/api/v1/products.json', { method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Buyma-Personal-Shopper-Api-Access-Token': job.token },
+          body: JSON.stringify(j.payload), signal: AbortSignal.timeout(60000) });
+        code = r.status; const tx = await r.text();
+        if (code === 201) { try { uid = JSON.parse(tx).request_uid || ''; } catch { } }
+        else err = tx.slice(0, 400);
+      } catch (e) { code = 0; err = String(e && e.name || 'error'); }
+      if (code >= 500 || (code === 0 && t < 2)) { await sleep(10000); continue; }
+      break;
+    }
+    st[code] = (st[code] || 0) + 1; results.push({ id: j.id, code, uid, err });
+    if (code === 401 || code === 403 || code === 429) break;
+    await sleep(1000);
+  }
+  try { await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'ghres', key, results }), signal: AbortSignal.timeout(90000) }); }
+  catch (e) { say('送信：結果を返せなかった（次の回で送信中の行が送り直しに戻る）'); }
+  say(`送信：${results.length}件を送った（応答の番号別 ${JSON.stringify(st)}）`);
+}
+
 const mode = process.argv[2] || 'buyma';
-(mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
+(mode === 'send' ? send() : mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
   .then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n'))
   .catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
