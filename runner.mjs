@@ -252,6 +252,7 @@ async function pages() {
   }));
   await Promise.all(incJobs);
   if (RAW) await inOrder(() => replaceAll(RAW, 'サイトマップの進み', ['店', '次に読む位置', '商品ページの数', 'この回に読んだ', '値段が取れた', '応答の番号別', '時刻(JST)', '403で飛ばした'], out));
+  try { await cand(); } catch (e) { say('候補の補足：止まった（' + String(e && e.message || e).slice(0, 120) + '）'); }
   for (const [s, i, n, r, p, st, , sk] of out) say(`${s}：商品ページ ${n}件のうち この回 ${r}件（値段あり ${p}件・応答 ${st}・403で飛ばした ${sk}件）・次は ${i}件目から`);
 }
 
@@ -324,7 +325,38 @@ async function step2() {
   say(`Step 2：この回 ${n}件を取って書いた（応答の番号別 ${JSON.stringify(st)}）`);
 }
 
+
+// ===== 出品候補の補足（2026-12-11 Claude）：正本「新規出品候補」の Shopify 店の分だけ、商品の .js を開いて
+// 画像・在庫サイズ・色を取り、RAW の「候補の補足」に書く（全商品取得で画像列が空の古い行を補うため。
+// 送信用JSONの自動作成 claudeBuildJson が読む）。1件ごとに1.5秒あける ---
+async function cand() {
+  const MID = process.env.MASTER_ID; if (!MID || !RAW) return say('候補の補足：設定が無い');
+  const rows = await readRange(MID, "'新規出品候補'!F2:Z");
+  const urls = [...new Set(rows.filter(r => r[0] && !['THEBS', 'LN-CC'].includes(r[0]) && /\/products\//.test(r[20] || '')).map(r => r[0] + '\t' + String(r[20]).split('?')[0]))];
+  const H = ['URL', '店', '画像URL(最大4・空白区切り)', '在庫サイズ', '色', '取得時刻(JST)', '応答'];
+  const out = []; const st = {};
+  for (const k of urls) {
+    if (left() < 2 * 60000) break;
+    const [shop, u] = k.split('\t');
+    const g = await get(u + '.js'); st[g.st] = (st[g.st] || 0) + 1;
+    if (g.st === 403 || g.st === 429) { out.push([u, shop, '', '', '', jst(), g.st]); break; }
+    let imgs = '', sizes = '', color = '';
+    if (g.st === 200) try {
+      const j = JSON.parse(g.body);
+      imgs = (j.images || []).map(x => String(x).startsWith('//') ? 'https:' + x : x).slice(0, 4).join(' ');
+      const on = (j.options || []).map(o => String(o.name || o).toLowerCase());
+      const si = on.findIndex(n => /size|taglia|größe|groesse|taille/.test(n)), ci = on.findIndex(n => /colou?r|colore|farbe|couleur/.test(n));
+      sizes = [...new Set((j.variants || []).filter(v => v.available).map(v => si >= 0 ? v.options[si] : '').filter(Boolean))].join('/');
+      if (ci >= 0) color = (j.variants || [])[0]?.options?.[ci] || '';
+    } catch { }
+    out.push([u, shop, imgs, sizes, color, jst(), g.st]);
+    await sleep(1500);
+  }
+  await inOrder(() => replaceAll(RAW, '候補の補足', H, out));
+  say(`候補の補足：対象 ${urls.length}件のうち ${out.length}件を開いた（応答 ${JSON.stringify(st)}・画像あり ${out.filter(r => r[2]).length}件）`);
+}
+
 const mode = process.argv[2] || 'buyma';
-(mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
+(mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
   .then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n'))
   .catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });

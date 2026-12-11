@@ -219,6 +219,26 @@ export async function runIncremental(shop, ctx) {
   };
   const timeLeft = () => ctx.left() > RESERVE_MIN * 60000;
 
+  // --- ⓪ 出品候補（正本「新規出品候補」に載った分）の商品ページを最優先で開く（2026-12-11 Claude）。
+  //     送信用JSONの自動作成に色・サイズ・画像が要るため。一覧の周の途中でも先に開く ---
+  let prioOpened = 0;
+  try {
+    const want = new Set((await ctx.readRange(process.env.MASTER_ID || '', "'新規出品候補'!F2:Z"))
+      .filter(r => r[0] === shop && r[20]).map(r => String(r[20]).trim()));
+    const pq = [...ledger.values()].filter(o => want.has(String(o.url).trim()) && !o.productAt
+      && o.status !== DEAD && memoNum(o, '失敗') < 3);
+    for (const o of pq) {
+      if (stopped || !timeLeft()) break;
+      const g = await fetchPage(o.url);
+      if (stopped) break;
+      if (g.st === 404) { o.status = DEAD; setMemo(o, '404=' + ctx.jst().slice(0, 10)); continue; }
+      const it = g.st === 200 ? cfg.product(g.body, o.url) : null;
+      if (!it || it.id !== o.id) { setMemo(o, `失敗=${memoNum(o, '失敗') + 1}`); continue; }
+      mergeProduct(ledger, it, ctx.jst()); prioOpened++;
+    }
+    if (want.size) note += `出品候補の商品ページ ${prioOpened}/${pq.length}件・`;
+  } catch (e) { note += `出品候補の読み込み失敗(${String(e.message || e).slice(0, 60)})・`; }
+
   // --- ① 一覧巡回（周の途中なら続きから。間隔が来ていれば新しい周） ---
   if (!S.cur && Date.now() - S.lastLapEndMs >= cfg.lapEveryH * 3600e3)
     S.cur = { lap: S.lap + 1, entry: 0, page: 1, pages: 0, failed: [], done: 0, total: 0, pageFail: 0, startedAt: ctx.jst() };
