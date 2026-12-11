@@ -333,14 +333,14 @@ async function cand() {
   const MID = process.env.MASTER_ID; if (!MID || !RAW) return say('候補の補足：設定が無い');
   const rows = await readRange(MID, "'新規出品候補'!F2:Z");
   const urls = [...new Set(rows.filter(r => r[0] && !['THEBS', 'LN-CC'].includes(r[0]) && /\/products\//.test(r[20] || '')).map(r => r[0] + '\t' + String(r[20]).split('?')[0]))];
-  const H = ['URL', '店', '画像URL(最大4・空白区切り)', '在庫サイズ', '色', '取得時刻(JST)', '応答'];
+  const H = ['URL', '店', '画像URL(最大4・空白区切り)', '在庫サイズ', '色', '取得時刻(JST)', '応答', '種類・タグ'];
   const out = []; const st = {};
   for (const k of urls) {
     if (left() < 2 * 60000) break;
     const [shop, u] = k.split('\t');
     const g = await get(u + '.js'); st[g.st] = (st[g.st] || 0) + 1;
-    if (g.st === 403 || g.st === 429) { out.push([u, shop, '', '', '', jst(), g.st]); break; }
-    let imgs = '', sizes = '', color = '';
+    if (g.st === 403 || g.st === 429) { out.push([u, shop, '', '', '', jst(), g.st, '']); break; }
+    let imgs = '', sizes = '', color = '', tags = '';
     if (g.st === 200) try {
       const j = JSON.parse(g.body);
       imgs = (j.images || []).map(x => String(x).startsWith('//') ? 'https:' + x : x).slice(0, 4).join(' ');
@@ -348,8 +348,9 @@ async function cand() {
       const si = on.findIndex(n => /size|taglia|größe|groesse|taille/.test(n)), ci = on.findIndex(n => /colou?r|colore|farbe|couleur/.test(n));
       sizes = [...new Set((j.variants || []).filter(v => v.available).map(v => si >= 0 ? v.options[si] : '').filter(Boolean))].join('/');
       if (ci >= 0) color = (j.variants || [])[0]?.options?.[ci] || '';
+      tags = [j.type || '', ...(j.tags || [])].join(' ').slice(0, 400);
     } catch { }
-    out.push([u, shop, imgs, sizes, color, jst(), g.st]);
+    out.push([u, shop, imgs, sizes, color, jst(), g.st, tags]);
     await sleep(1500);
   }
   await inOrder(() => replaceAll(RAW, '候補の補足', H, out));
