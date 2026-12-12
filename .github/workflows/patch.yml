@@ -1,0 +1,28 @@
+name: patch
+# 表のマスを書き換える（12/12）。中身はドライブのJSONファイルにあり、ここには書かない。
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: '書き換えの中身を置いたドライブのファイルID'
+        required: true
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: node runner.mjs patch
+        env:
+          PATCH_FILE: ${{ inputs.file }}

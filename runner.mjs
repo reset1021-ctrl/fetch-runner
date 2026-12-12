@@ -414,6 +414,6 @@ async function send() {
 }
 
 const mode = process.argv[2] || 'buyma';
-(mode === 'kakunin' ? kakunin(RAW, say, left) : mode === 'takai' ? takai(process.env.TAKAI_ID, process.env.LEDGER_SHEET_ID, say, left) : mode === 'send' ? send() : mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
+(mode === 'patch' ? (await import('./patch.mjs')).patch(process.env.PATCH_FILE, say) : mode === 'kakunin' ? kakunin(RAW, say, left) : mode === 'takai' ? takai(process.env.TAKAI_ID, process.env.LEDGER_SHEET_ID, say, left) : mode === 'send' ? send() : mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
   .then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n'))
   .catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
