@@ -24,7 +24,7 @@ export function buymaSearch(html, code, brand) {
     const m = txt.match(/¥\s?([\d,]+)\s*送料込/); if (!m || !N(txt).includes(key)) continue;
     const same = sameProduct(txt, code, brand);
     if (!same.ok || same.reason !== '品番・ブランド一致') continue;
-    const sm = b.match(/product_Buyer[\s\S]*?<a[^>]*>([^<]+)</);
+    const sm = b.match(/class="product_Buyer">\s*<a[^>]*>([^<]+)</);  // 12/12 product_Buyerwrap（ブランド欄）に先に当たって空になっていたのを直した
     xs.push({ p: +m[1].replace(/,/g, ''), shop: sm ? sm[1].trim() : '', same });
   }
   xs.sort((a, b) => a.p - b.p);

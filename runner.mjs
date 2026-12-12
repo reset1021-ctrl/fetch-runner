@@ -9,7 +9,6 @@ import { INCREMENTAL_SHOPS, runIncremental } from './incremental.mjs';
 import { lnccCode } from './lncc-code.mjs';
 import { kakunin } from './kakunin.mjs';
 import { takai } from './takai.mjs';
-import { shopdbg } from './shopdbg.mjs';
 
 const SHEET = process.env.SHEET_ID;          // BUYMAの結果を書く表（候補プール）
 const RAW = process.env.RAW_SHEET_ID;         // Shopify全商品を書く表（大きいので別の表）
@@ -415,6 +414,6 @@ async function send() {
 }
 
 const mode = process.argv[2] || 'buyma';
-(mode === 'kakunin' ? kakunin(RAW, say, left) : mode === 'shopdbg' ? shopdbg(process.env.TAKAI_ID, say) : mode === 'takai' ? takai(process.env.TAKAI_ID, process.env.LEDGER_SHEET_ID, say, left) : mode === 'send' ? send() : mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
+(mode === 'kakunin' ? kakunin(RAW, say, left) : mode === 'takai' ? takai(process.env.TAKAI_ID, process.env.LEDGER_SHEET_ID, say, left) : mode === 'send' ? send() : mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
   .then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n'))
   .catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
