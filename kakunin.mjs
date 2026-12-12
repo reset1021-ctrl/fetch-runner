@@ -15,7 +15,7 @@ async function get(url) {
     return { st: r.status, body: r.status === 200 ? await r.text() : '' };
   } catch (e) { return { st: e.name === 'TimeoutError' ? 'timeout' : 'err', body: '' }; }
 }
-function buymaSearch(html, code, brand) {
+export function buymaSearch(html, code, brand) {
   const key = N(code); const xs = [];
   for (let b of html.split(/<li[^>]*class="[^"]*\bproduct\b[^"]*"/).slice(1)) {
     b = b.split(/<\/li>\s*<li[^>]*class="[^"]*\bproduct\b/)[0];

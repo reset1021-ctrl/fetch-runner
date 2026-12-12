@@ -1,0 +1,36 @@
+name: takai
+# 出品中で他店より高い品の一覧と値段の案（12/12 ClaudeとMuseで合意）。手で起動し、終わらなければ自分を起動し直して続きから回す。
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+  actions: write
+concurrency:
+  group: takai
+  cancel-in-progress: false
+jobs:
+  takai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - id: run
+        run: node runner.mjs takai 2>&1 | tee out.txt
+        env:
+          TAKAI_ID: '1Job9M_WudGxxfu4QIUuShlZv2o_-sJmEQ8UnyQjPKOA'
+          LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
+          MAX_MIN: '24'
+      - name: next
+        if: always()
+        run: if grep -q '時間切れ' out.txt; then gh workflow run takai.yml -R "$GITHUB_REPOSITORY" --ref main; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
