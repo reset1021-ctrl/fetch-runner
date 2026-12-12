@@ -5,6 +5,9 @@ on:
     inputs:
       mode:
         default: 'takai'
+      only:
+        description: '調べ直す品番か商品ID（カンマ区切り）。空なら通常の全件チェック'
+        default: ''
 permissions:
   contents: read
   id-token: write
@@ -32,6 +35,7 @@ jobs:
           TAKAI_ID: '1Ae2__JLdOrCFePrA_VL-T8R8JbhI2zs-Feol_6qs2u0'
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
           MAX_MIN: '24'
+          TAKAI_ONLY: ${{ inputs.only }}
       - name: next
         if: always()
         run: if grep -q '時間切れ' out.txt; then gh workflow run takai.yml -R "$GITHUB_REPOSITORY" --ref main; fi

@@ -15,13 +15,17 @@ export async function takai(IN, LEDGER, say, leftMs) {
   const meta = await api.spreadsheets.get({ spreadsheetId: IN, fields: 'sheets.properties.title' });
   const first = meta.data.sheets[0].properties.title;
   const rows = (await readRange(IN, `'${first}'!A2:F`)).filter(r => String(r[0] || '').trim() && String(r[3] || '').trim());
-  const done = new Set((await readRange(IN, "'結果'!B2:B").catch(() => [])).map(r => String(r[0])));
+  // 再確認：TAKAI_ONLY に品番か商品IDを並べると、その品だけを「済み」を無視して調べ直し、「再確認」タブへ書く（値下げ24時間後の確認用・12/12）
+  const only = String(process.env.TAKAI_ONLY || '').split(/[,\s]+/).filter(Boolean);
+  const OUT = only.length ? '再確認' : '結果';
+  const done = only.length ? new Set() : new Set((await readRange(IN, "'結果'!B2:B").catch(() => [])).map(r => String(r[0])));
   const H = ['品番', '商品ID', '今の値段', '他店最安', '差額', '他店の件数', '最安の店', '原価', '値段の案', '案の粗利', '判定', '注文に近い印', '時刻(JST)'];
   const st = {}; let buf = [], n = 0, why = '回り切った';
   const cnt = {};
   for (const r of rows) {
     const [code, id, price, mark, b, c] = [String(r[0]).trim(), String(r[1]), Number(r[2]), String(r[3]), String(r[4] || '').trim(), Number(r[5]) || ''];
     if (done.has(id)) continue;
+    if (only.length && !only.includes(code) && !only.includes(id)) continue;
     if (!c) { cnt['原価なしで対象外'] = (cnt['原価なしで対象外'] || 0) + 1; continue; }  // 12/12 Museと合意：原価が無い品は下限が出せないので回さない
     if (leftMs() < 40000) { why = '時間切れ（次の回で続きから）'; break; }
     let g;
@@ -43,9 +47,9 @@ export async function takai(IN, LEDGER, say, leftMs) {
     }
     cnt[row[10]] = (cnt[row[10]] || 0) + 1;
     buf.push(row); n++;
-    if (buf.length >= 25) { await append(IN, '結果', H, buf); buf = []; }
+    if (buf.length >= 25) { await append(IN, OUT, H, buf); buf = []; }
     await sleep(2500);
   }
-  if (buf.length) await append(IN, '結果', H, buf);
+  if (buf.length) await append(IN, OUT, H, buf);
   say(`高い出品チェック：この回 ${n}件（対象 ${rows.length}件・済み ${done.size}件）判定別 ${JSON.stringify(cnt)} 応答別 ${JSON.stringify(st)}／${why}`);
 }
