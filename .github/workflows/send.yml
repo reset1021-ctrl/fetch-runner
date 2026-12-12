@@ -44,6 +44,14 @@ jobs:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
           MAX_MIN: '50'
+      # 12/12 14:10 最安確認（クラウド版・ClaudeとMuseで合意）。check.mjs と同じ判定。入口へは Apps Script が入れる
+      - name: kakunin
+        if: always()
+        continue-on-error: true
+        run: timeout 480 node runner.mjs kakunin || true
+        env:
+          RAW_SHEET_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          MAX_MIN: '7'
       - name: next
         if: always()
         run: |
