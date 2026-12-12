@@ -1,13 +1,13 @@
-// 表のマスを書き換える（12/12）。中身はドライブのJSONファイルに置き、リポジトリやログには書かない。
+// 表のマスを書き換える（12/12）。中身は書き換え指示の表のA1に置き、リポジトリやログには書かない。
 // ファイルの形：{"sheet":"<表のID>","edits":[{"range":"'タブ名'!H34","values":[[33000]]}, ...]}
 // 書く前の値を「書き換えの記録」タブに残す（元に戻せるように）。
 import { google } from 'googleapis';
-const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/drive.readonly'] });
+const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
 export async function patch(fileId, say) {
-  const drive = google.drive({ version: 'v3', auth });
+  // 中身はスプレッドシートのA1に置いたJSON（ドライブのAPIはこの仕組みでは使えないため）
   const sheets = google.sheets({ version: 'v4', auth });
-  const r = await drive.files.get({ fileId, alt: 'media' }, { responseType: 'text' });
-  const spec = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+  const a1 = (await sheets.spreadsheets.values.get({ spreadsheetId: fileId, range: 'A1' })).data.values;
+  const spec = JSON.parse(a1[0][0]);
   const id = spec.sheet, log = [];
   const t = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
   for (const c of spec.checks || []) {  // 書く前に、場所が合っているかを確かめる。違えば何も書かずに止める
