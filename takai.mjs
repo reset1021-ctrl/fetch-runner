@@ -15,9 +15,9 @@ export async function takai(IN, LEDGER, say, leftMs) {
   const meta = await api.spreadsheets.get({ spreadsheetId: IN, fields: 'sheets.properties.title' });
   const first = meta.data.sheets[0].properties.title;
   const rows = (await readRange(IN, `'${first}'!A2:D`)).filter(r => String(r[0] || '').trim() && String(r[3] || '').trim());
-  const done = new Set((await readRange(IN, "'結果'!B2:B").catch(() => [])).map(r => String(r[0])));
-  const cost = new Map();
-  for (const r of await readRange(LEDGER, "'最安_対象'!A2:I")) if (r[8]) cost.set(String(r[0]), Number(r[8]));
+  const done = new Set((await readRange(IN, "'結果2'!B2:B").catch(() => [])).map(r => String(r[0])));
+  const cost = new Map(), brand = new Map();
+  for (const r of await readRange(LEDGER, "'最安_対象'!A2:I")) { if (r[8]) cost.set(String(r[0]), Number(r[8])); if (r[3]) brand.set(String(r[0]), String(r[3])); }
   const H = ['品番', '商品ID', '今の値段', '他店最安', '差額', '他店の件数', '最安の店', '原価', '値段の案', '案の粗利', '判定', '注文に近い印', '時刻(JST)'];
   const st = {}; let buf = [], n = 0, why = '回り切った';
   const cnt = {};
@@ -33,10 +33,12 @@ export async function takai(IN, LEDGER, say, leftMs) {
     let row;
     if (g.st !== 200) row = [code, id, price, '', '', '', '', '', '', '', '応答' + g.st, mark, jst()];
     else {
-      const s = buymaSearch(g.body, code, '');
+      const b = brand.get(N(code)) || '';
+      const s = b ? buymaSearch(g.body, code, b) : { cnt: 0 };
       const c = cost.get(N(code)) || '';
       let judge, plan = '', pp = '';
-      if (!s.cnt) judge = '他店なし';
+      if (!b) judge = 'ブランド不明で確かめられない';
+      else if (!s.cnt) judge = '他店なし';
       else if (s.min >= price) judge = '最安のまま';
       else if (!c) judge = '高い・原価不明で見送り';
       else { plan = s.min - 100; pp = profitOf(plan, c); judge = pp > 1000 ? '高い・値下げ案' : '高い・粗利1,000円以下で見送り'; }
@@ -44,9 +46,9 @@ export async function takai(IN, LEDGER, say, leftMs) {
     }
     cnt[row[10]] = (cnt[row[10]] || 0) + 1;
     buf.push(row); n++;
-    if (buf.length >= 25) { await append(IN, '結果', H, buf); buf = []; }
+    if (buf.length >= 25) { await append(IN, '結果2', H, buf); buf = []; }
     await sleep(2500);
   }
-  if (buf.length) await append(IN, '結果', H, buf);
+  if (buf.length) await append(IN, '結果2', H, buf);
   say(`高い出品チェック：この回 ${n}件（対象 ${rows.length}件・済み ${done.size}件）判定別 ${JSON.stringify(cnt)} 応答別 ${JSON.stringify(st)}／${why}`);
 }
