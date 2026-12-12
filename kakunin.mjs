@@ -31,7 +31,10 @@ function buymaSearch(html, code, brand) {
   return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop, same: xs[0].same } : { min: '', cnt: 0, shop: '', same: { ok: false, reason: '競合なし' } };
 }
 export async function kakunin(RAW, say, leftMs) {
-  const q = await readRange(RAW, "'最安_キュー'!A2:J");
+  const q0 = await readRange(RAW, "'最安_キュー'!A2:J");
+  // check.mjs と同じく、いちばん新しい周期だけ回す（周期IDの日付で決める）
+  const cyc = [...new Set(q0.map(r => String(r[0])))].sort((a, b) => (b.match(/\d{8}/) || [''])[0].localeCompare((a.match(/\d{8}/) || [''])[0]) || b.localeCompare(a))[0];
+  const q = q0.filter(r => String(r[0]) === cyc);
   if (!q.length) return say('最安確認：キューが空（Apps Script の読み込み待ち）');
   const targets = new Map();
   for (const r of await readRange(RAW, "'最安_対象'!A2:I"))
@@ -43,7 +46,7 @@ export async function kakunin(RAW, say, leftMs) {
   const seen = new Set();
   const codes = q.slice().sort((a, b) => (Number(b[6] || 0) - Number(a[6] || 0)) || (Number(b[7] || 0) - Number(a[7] || 0)))
     .map(r => String(r[1])).filter(c => { const k = N(c); if (!k || seen.has(k) || recent.has(k)) return false; seen.add(k); return true; });
-  say(`最安確認：キュー ${q.length}行・対象一覧 ${targets.size}件・既存 ${existing.size}件 → この回の候補 ${codes.length}件`);
+  say(`最安確認：周期 ${cyc}・キュー ${q.length}行・対象一覧 ${targets.size}件・既存 ${existing.size}件 → この回の候補 ${codes.length}件`);
   const st = {}; let buf = [], sq = [], done = 0, added = 0, why = '対象を回り切った', consErr = 0; const queued = new Set();
   const flush = async () => {
     if (buf.length) { await append(RAW, '最安_結果', RH, buf); buf = []; }

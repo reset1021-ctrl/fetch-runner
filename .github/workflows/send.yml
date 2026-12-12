@@ -50,7 +50,7 @@ jobs:
         continue-on-error: true
         run: timeout 480 node runner.mjs kakunin || true
         env:
-          RAW_SHEET_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          RAW_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
           MAX_MIN: '7'
       - name: next
         if: always()
