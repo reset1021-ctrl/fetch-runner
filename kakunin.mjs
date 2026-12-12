@@ -32,21 +32,22 @@ function buymaSearch(html, code, brand) {
 }
 export async function kakunin(RAW, say, leftMs) {
   const q0 = await readRange(RAW, "'最安_キュー'!A2:J");
-  // check.mjs と同じく、いちばん新しい周期だけ回す（周期IDの日付で決める）
-  const cyc = [...new Set(q0.map(r => String(r[0])))].sort((a, b) => (b.match(/\d{8}/) || [''])[0].localeCompare((a.match(/\d{8}/) || [''])[0]) || b.localeCompare(a))[0];
-  const q = q0.filter(r => String(r[0]) === cyc);
+  // 新しい周期から順に回す（今の周期が終われば古い周期へ。12/12 14:26 Museと合意）
+  const day = c => (String(c).match(/\d{8}/) || [''])[0];
+  const q = q0.slice().sort((a, b) => day(b[0]).localeCompare(day(a[0])) || String(b[0]).localeCompare(String(a[0])) || (Number(b[6] || 0) - Number(a[6] || 0)) || (Number(b[7] || 0) - Number(a[7] || 0)));
+  const cyc = q.length ? q[0][0] : '';
   if (!q.length) return say('最安確認：キューが空（Apps Script の読み込み待ち）');
   const targets = new Map();
   for (const r of await readRange(RAW, "'最安_対象'!A2:I"))
     targets.set(r[0], { store: r[1], sku: r[2], brand: r[3], name: r[4], url: r[5], src_price: r[6], cur: r[7], cost: r[8] });
   const existing = new Set((await readRange(RAW, "'最安_既存'!A2:A")).map(r => r[0]));
   const RH = ['品番(正規化)', '品番', '他店最安', '件数', '最安の店', '時刻(ms)', '時刻(JST)'];
-  const recent = new Set((await readRange(RAW, "'最安_結果'!A2:F")).filter(r => Date.now() - Number(r[5] || 0) < 24 * 3600e3).map(r => String(r[0])));
+  const recent = new Set((await readRange(RAW, "'最安_結果'!A2:F")).map(r => String(r[0])));  // 一度確かめた品番はとばす（check.mjs の進捗ファイルと同じ役目）
   const qrow = new Map(q.map(r => [N(r[1]), r]));
   const seen = new Set();
-  const codes = q.slice().sort((a, b) => (Number(b[6] || 0) - Number(a[6] || 0)) || (Number(b[7] || 0) - Number(a[7] || 0)))
+  const codes = q
     .map(r => String(r[1])).filter(c => { const k = N(c); if (!k || seen.has(k) || recent.has(k)) return false; seen.add(k); return true; });
-  say(`最安確認：周期 ${cyc}・キュー ${q.length}行・対象一覧 ${targets.size}件・既存 ${existing.size}件 → この回の候補 ${codes.length}件`);
+  say(`最安確認：先頭の周期 ${cyc}・キュー ${q.length}行・対象一覧 ${targets.size}件・既存 ${existing.size}件 → この回の候補 ${codes.length}件`);
   const st = {}; let buf = [], sq = [], done = 0, added = 0, why = '対象を回り切った', consErr = 0; const queued = new Set();
   const flush = async () => {
     if (buf.length) { await append(RAW, '最安_結果', RH, buf); buf = []; }
