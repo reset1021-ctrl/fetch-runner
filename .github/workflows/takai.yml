@@ -26,7 +26,7 @@ jobs:
       - id: run
         run: node runner.mjs takai 2>&1 | tee out.txt
         env:
-          TAKAI_ID: '1Job9M_WudGxxfu4QIUuShlZv2o_-sJmEQ8UnyQjPKOA'
+          TAKAI_ID: '1Ae2__JLdOrCFePrA_VL-T8R8JbhI2zs-Feol_6qs2u0'
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
           MAX_MIN: '24'
       - name: next
