@@ -40,7 +40,7 @@ export function waitUntil(log) {
   let u = Number((String(x[7]).match(/reset=(\d+)/) || [])[1]) || 0; if (u && u < 1e12) u *= 1000;
   return { last, until: u > last && u < last + 26 * 36e5 ? u + 60000 : last + 60 * 60000 };
 }
-export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left, jst }) {
+export async function sendPlan({ fresh = async () => true, P, cap, mode, read, append, OUT, RAW, say, left, jst }) {
   const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) return say('送信：合言葉が無い');
   // BUYMAの商品APIは24時間2,500回まで（公式の説明）。最初の1回から数え、戻る時刻は429の返事の X-Rate-Limit-Reset にある。書いてあればその時刻まで、無ければ60分あけてから試す。確認（最安など）は止めずに続ける
   const LOG = (await read(OUT, "'送信記録'!A2:I", false)).filter(x => Number(x[8])), w429 = waitUntil(LOG), l429 = w429.last; if (mode === 'yes' && Date.now() < w429.until) { say(`送信：BUYMAの1日の上限に当たっているので、この回は送らない（次に送れる見込み ${Math.round((w429.until - Date.now()) / 60000)}分後）`); return { halt: '' }; }
@@ -67,10 +67,11 @@ export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left
   // 新規を先に全部、そのあと値段の変更（反応がある出品→値段の差が大きい順）
   const AD = t ? P.add.slice(0, 1) : P.add, heat = c => (c.wish || 0) * 10 + (c.cart || 0) * 20 + (c.view || 0), gap = c => c.now ? Math.abs(c.now - c.price) / c.now : 0;
   const CH = (t ? P.change.slice(0, 1) : [...P.change].sort((a, b) => heat(b) - heat(a) || gap(b) - gap(a))).slice(0, CHG); let w = 0;
-  const isRed = c => !!c.red, change = async list => { ng = 0; for (const c of list) { if (!go()) break; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price, c.fix))) ng = 0; else if (++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } } };
+  const isRed = c => !!c.red, change = async list => { ng = 0; for (const c of list) { if (!go()) break; if (!t && !(await fresh(c, '変更'))) continue; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price, c.fix))) ng = 0; else if (++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } } };
   // 今の値段だと赤字になる出品は、新規より先に直す（1日の枠の外）。5,000件に届くまでは新規→値段、届いた後は値段→入れ替えの順（入れ替えが枠を使い切って値段が古くなるのを防ぐ）
   if (!t) await change(P.change.filter(isRed));
   const addAll = async () => { ng = 0; for (const c of AD) { if (!go() || c.sent) { if (c.sent) continue; break; }
+    if (!t && !(await fresh(c, '新規'))) { c.sent = 1; continue; }
     if (n >= cap) { if (!stopOk || w >= weak.length || !swap) break; if (!(await stop(weak[w++]))) { stopOk = false; break; } n--; if (!go()) break; }
     c.sent = 1; if (await post('新規', c, buildProduct(c).product)) { n++; ng = 0; } else if (++ng >= 10) { say('送信：新規が続けて通らないので取りやめた'); break; } } };
   let swap = false; await addAll(); await change(t ? CH : CH.filter(c => !isRed(c))); swap = true; if (!t) await addAll();

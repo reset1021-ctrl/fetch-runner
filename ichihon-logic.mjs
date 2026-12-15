@@ -52,15 +52,17 @@ export function costOf(shopName, shop, price, cur, dutyKind, fx, rates) {
   return Math.round(jpy) + ship + duty + HANDLING;
 }
 // 値段：他店があれば最安の10円下、無ければ原価×1.2
-export const priceOf = (cost, m) => m && m.cnt > 0 ? Math.floor((m.min - 10) / 10) * 10 : Math.ceil(cost * 1.2 / 10) * 10;
+// 他店がいない商品の倍率の試し（12/17〜12/31）：品番から決まる無作為の3組。同じ品番はいつも同じ組になる。プログラムが出した出品だけに使い、前からある出品は1.2倍のまま
+export const multOf = (sku, now = Date.now()) => { if (now < Date.parse('2026-12-17T00:00:00+09:00')) return 1.2; let h = 2166136261; for (const c of 'b' + N(sku)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; h ^= h >>> 15; h = Math.imul(h, 2246822507) >>> 0; h ^= h >>> 13; return [1.15, 1.2, 1.3][(h >>> 0) % 3]; };
+export const priceOf = (cost, m, k = 1.2) => m && m.cnt > 0 ? Math.floor((m.min - 10) / 10) * 10 : Math.ceil(cost * k / 10) * 10;
 // 点数：お客さんの反応（今の出品だけ）＞利益の大きさ＞他店の数（需要の目安）＞利益率
 export function score(profit, price, cnt, re = {}) {
   let s = 0; if (re.cart > 0) s += 8; if (re.wish > 0) s += 5 + Math.min(3, re.wish - 1); if (re.view >= 3) s += 1;
   s += profit >= 50000 ? 3 : profit >= 20000 ? 2 : profit >= 5000 ? 1 : 0; s += cnt >= 3 ? 2 : cnt >= 1 ? 1 : 0; if (profit / price >= 0.1) s += 1;
   return s;
 }
-export function judge(cost, m, set) {
-  const price = priceOf(cost, m), profit = profitOf(price, cost);
+export function judge(cost, m, set, k) {
+  const price = priceOf(cost, m, k), profit = profitOf(price, cost);
   if (!(profit > set.min)) return { price, profit, no: '利益が1,000円以下' };
   if (profit > price * set.maxRate) return { price, profit, no: '利益が大きすぎ（品違いの疑い）' };
   return { price, profit };
@@ -122,6 +124,11 @@ export function fxNext(q) {
 
 // サイズごとの在庫：店で今買えるサイズが、うちの出品のサイズと同じ書き方の時だけ、店に無いサイズを「在庫なし」、戻ったサイズを「買付可」にする。書き方が違う時は触らない（null）
 const SZ = s => String(s || '').normalize('NFKC').toUpperCase().replace(/\s+/g, '');
+// 対象になるか：対象／書き方が違う／1サイズだけ／控えなし
+export function sizeKind(raw, inStock) {
+  let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { } if (!o || !Array.isArray(o.variants)) return '控えなし'; const mine = new Set(o.variants.map(v => SZ(((v.options || []).find(x => x.type === 'size') || {}).value)).filter(Boolean));
+  if (mine.size < 2) return '1サイズだけ'; const have = (inStock || []).map(SZ).filter(Boolean); return !have.length ? '店のサイズが読めない' : have.every(h => mine.has(h)) ? '対象' : '書き方が違う';
+}
 export function sizeFix(raw, inStock) {
   let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; } if (!o || !Array.isArray(o.variants) || !o.variants.length) return null;
   const have = new Set((inStock || []).map(SZ).filter(Boolean)); if (!have.size) return null;
