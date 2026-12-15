@@ -10,7 +10,7 @@ permissions:
   contents: read
   id-token: write
 concurrency:
-  group: ichihon
+  group: tomeru
   cancel-in-progress: false
 jobs:
   run:
