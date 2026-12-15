@@ -1,0 +1,96 @@
+// BUYMA 一本プログラムの計算だけの部分（2026-12-15 陽貴さん「一本のプログラムにする」）。通信はしない。
+// 原価・利益・点数の式は、これまで使ってきた Step 3 の式をそのまま移した物。
+export const N = s => String(s ?? '').normalize('NFKD').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const num = v => { const n = Number(String(v ?? '').replace(/[,¥\s]/g, '')); return String(v ?? '').trim() === '' || !Number.isFinite(n) ? null : n; };
+export const fee = p => p < 10000 ? 55 : p < 20000 ? 110 : p < 100000 ? 165 : 220;
+export const HANDLING = 1990;
+export const profitOf = (p, cost) => Math.round(p * 0.923) - fee(p) - cost;
+// [言葉, 女性カテゴリ, 男性カテゴリ, 日本語名, 関税の区分, サイズ無しでよいか]。番号はBUYMAの正式なカテゴリ表と1つずつ照合済み（12/15）
+const W = '服・その他', S = '靴', B = 'バッグ', L = '財布・革小物';
+export const CAT = [
+  [/portafoglio|wallet/i, 3111, 3419, '財布', L, 1], [/card ?holder|portacarte|card case/i, 3113, 3411, 'カードケース', L, 1],
+  [/backpack|zaino|rucksack/i, 3107, 3344, 'バックパック', B, 1],
+  [/sunglass|occhiali da sole|eyewear/i, 3140, 3414, 'サングラス', W, 1],
+  [/earring|orecchin/i, 3121, 4202, 'ピアス', W, 1], [/necklace|collana/i, 3120, 3360, 'ネックレス', W, 1], [/bracelet|bracciale/i, 3129, 3362, 'ブレスレット', W, 1],
+  [/belt bag|marsupio|crossbody|shoulder bag|tracolla/i, 3105, 3341, 'ショルダーバッグ', B, 1], [/\btote\b|shopper|shopping bag/i, 3100, 3342, 'トートバッグ', B, 1], [/clutch|pochette/i, 3104, 3347, 'クラッチバッグ', B, 1],
+  [/\bbelts?\b|cintur/i, 3164, 3404, 'ベルト', W, 0], [/scarf|foulard|sciarp/i, 3162, 3401, 'マフラー・ストール', W, 1],
+  [/beanie|cuffia|knit hat/i, 4119, 4210, 'ニットキャップ', W, 1], [/baseball|cappellino|\bcap\b/i, 4117, 4208, 'キャップ', W, 1], [/bucket hat|pescatore|fedora/i, 4116, 4207, 'ハット', W, 1], [/cappello|berretto|\bhat\b/i, 4122, 4214, '帽子', W, 1],
+  [/sneaker|trainers/i, 3081, 3321, 'スニーカー', S, 0], [/\bboots?\b|bootie|stival/i, 3087, 3323, 'ブーツ', S, 0], [/sandal|\bslides?\b|\bmules?\b/i, 3080, 3320, 'サンダル', S, 0],
+  [/pumps?\b|decollet|sling ?back|scarpe con tacco/i, 3082, 0, 'パンプス', S, 0], [/loafer|mocassin|oxford|derby|stringat/i, 4109, 3322, 'ローファー', S, 0], [/ballet|ballerin/i, 4110, 0, 'バレエシューズ', S, 0],
+  [/sweatpant|jogger|track ?pant|pantaloni tuta/i, 3022, 9808, 'スウェットパンツ', W, 0], [/denim jacket|giacca di jeans|giacca in denim/i, 3061, 9821, 'デニムジャケット', W, 0],
+  [/\bjeans?\b/i, 3024, 3281, 'デニム', W, 0], [/\bshorts\b|bermuda/i, 3023, 3282, 'ショートパンツ', W, 0], [/cargo/i, 3022, 9807, 'カーゴパンツ', W, 0], [/trousers?|\bpants?\b|pantalon|chino/i, 3022, 3285, 'パンツ', W, 0],
+  [/sweatshirt|felpa/i, 3006, 3265, 'スウェット', W, 0], [/hoodie|hooded sweat/i, 3005, 3264, 'パーカー', W, 0], [/cardigan/i, 3065, 3309, 'カーディガン', W, 0],
+  [/piumino|down jacket|puffer/i, 3062, 3302, 'ダウンジャケット', W, 0], [/trench/i, 4105, 3308, 'トレンチコート', W, 0], [/\bcoat\b|cappott|parka/i, 3060, 3300, 'コート', W, 0],
+  [/bomber|blouson/i, 3063, 3303, 'ブルゾン', W, 0], [/blazer/i, 3061, 3312, 'テーラードジャケット', W, 0], [/giacc|jacket|giubbott|giubbin/i, 3061, 3301, 'ジャケット', W, 0],
+  [/\bskirt|gonna/i, 3020, 0, 'スカート', W, 0], [/\bdress\b|abito|vestito/i, 3040, 0, 'ワンピース', W, 0],
+  [/t-?shirt|\btee\b/i, 3001, 3260, 'Tシャツ', W, 0], [/\bpolo\b/i, 3008, 3261, 'ポロシャツ', W, 0], [/sweater|pullover|jumper|maglion|\bmaglia\b|dolcevita|\bknit/i, 3004, 3266, 'ニット', W, 0],
+  [/overshirt/i, 3007, 3263, 'シャツ', W, 0], [/\bshirt\b|camicia|blouse|blusa/i, 3007, 3263, 'シャツ', W, 0], [/\bvest\b|gilet/i, 3009, 4201, 'ベスト', W, 0], [/tank top|canotta/i, 3011, 3269, 'タンクトップ', W, 0], [/\btop\b/i, 3010, 0, 'トップス', W, 0],
+  [/\bbag\b|borsa/i, 3101, 3346, 'バッグ', B, 1],
+];
+export const COLOR = [[/navy|blu notte/i, 'ネイビー', 16], [/multi|stampa|fantasia/i, 'マルチカラー', 99], [/black|nero|\bnera\b|noir/i, 'ブラック', 2], [/white|bianc|ivory|avorio|cream|panna/i, 'ホワイト', 1], [/gr[ea]y|grigi|charcoal|antracite/i, 'グレー', 3], [/brown|marrone|chocolate|cioccolato|\btan\b|camel|cammello|cognac|moro/i, 'ブラウン', 4], [/beige|\bsand\b|sabbia|taupe|ecru|naturale/i, 'ベージュ', 5], [/green|verde|olive|oliva|khaki|kaki|militare|\bsage\b|salvia/i, 'グリーン', 6], [/\bblue\b|\bblu\b|azzurr|celeste|indigo/i, 'ブルー', 7], [/purple|viola|lilac|lilla|lavender|lavanda|violet|plum|prugna/i, 'パープル', 8], [/yellow|giall|mustard|senape/i, 'イエロー', 9], [/pink|\brosa\b|fuchsia|fucsia|magenta|cipria/i, 'ピンク', 10], [/\bred\b|ross[oa]\b|bordeaux|burgundy|ciliegia/i, 'レッド', 11], [/orange|arancio|rust\b|ruggine|coral/i, 'オレンジ', 12], [/silver|argent/i, 'シルバー', 13], [/\bgold\b|\boro\b|dorat/i, 'ゴールド', 14]];
+export const gender = t => /\b(women|woman|donna|femme|ladies|womenswear|wmns|women's)\b/i.test(t) ? 'W' : /\b(men|man|uomo|homme|menswear|men's)\b/i.test(t) ? 'M' : '';
+const spaced = s => String(s || '').replace(/[-_/]+/g, ' ');
+export function classify(name, url, extra, shop) {
+  const prim = spaced(String(url || '').split('/').pop()) + ' ' + spaced(name), all = prim + ' ' + spaced(url) + ' ' + spaced(extra);
+  if (/bambin|\bkids?\b|junior|\bbaby\b|neonat|\bgirls?\b|\bboys?\b/i.test(all)) return { no: '子ども物' };
+  const c = CAT.find(x => x[0].test(prim)) || CAT.find(x => x[0].test(all));
+  if (!c) return { no: 'カテゴリが決まらない' };
+  let g = gender(all) || (shop === 'SLAMJAM' ? 'M' : ''); if (!g && !c[2]) g = 'W';
+  if (!g) return { no: '性別が決まらない' };
+  const id = g === 'W' ? c[1] : c[2]; if (!id) return { no: 'カテゴリが決まらない' };
+  const col = COLOR.find(x => x[0].test(prim)) || COLOR.find(x => x[0].test(all));
+  return { id, label: c[3], duty: c[4], free: !!c[5], g, col: col ? [col[1], col[2]] : null };
+}
+export function shipJpy(shop, jpy) {
+  if (typeof shop.ship === 'number') return shop.ship; const n = num(shop.ship); if (n !== null) return n;
+  const m = String(shop.ship || '').match(/^n=>n<(\d+)\?(\d+):(\d+)$/); return m ? (jpy < +m[1] ? +m[2] : +m[3]) : null;
+}
+export function costOf(shopName, shop, price, cur, dutyKind, fx, rates) {
+  const r = cur === 'JPY' ? 1 : (shopName === 'ANTONIOLI' && fx.ANTONIOLI) ? fx.ANTONIOLI : fx[cur]; if (!r || !shop) return null;
+  const jpy = price * r, ship = shipJpy(shop, jpy); if (ship === null) return null;
+  let duty = 0; if (Number(shop.duty) === 1) { if (rates[dutyKind] === undefined) return null; duty = Math.round(jpy * rates[dutyKind]); }
+  return Math.round(jpy) + ship + duty + HANDLING;
+}
+// 値段：他店があれば最安の10円下、無ければ原価×1.2
+export const priceOf = (cost, m) => m && m.cnt > 0 ? Math.floor((m.min - 10) / 10) * 10 : Math.ceil(cost * 1.2 / 10) * 10;
+// 点数：お客さんの反応（今の出品だけ）＞利益の大きさ＞他店の数（需要の目安）＞利益率
+export function score(profit, price, cnt, re = {}) {
+  let s = 0; if (re.cart > 0) s += 8; if (re.wish > 0) s += 5 + Math.min(3, re.wish - 1); if (re.view >= 3) s += 1;
+  s += profit >= 50000 ? 3 : profit >= 20000 ? 2 : profit >= 5000 ? 1 : 0; s += cnt >= 3 ? 2 : cnt >= 1 ? 1 : 0; if (profit / price >= 0.1) s += 1;
+  return s;
+}
+export function judge(cost, m, set) {
+  const price = priceOf(cost, m), profit = profitOf(price, cost);
+  if (!(profit > set.min)) return { price, profit, no: '利益が1,000円以下' };
+  if (profit > price * set.maxRate) return { price, profit, no: '利益が大きすぎ（品違いの疑い）' };
+  return { price, profit };
+}
+// 今の出品と、出せる候補を1つの列に並べて上から上限まで。今の出品と比べて3つに分ける
+export function plan(current, candidates, cap) {
+  const rows = [], why = {}; const bump = k => why[k] = (why[k] || 0) + 1; const stop = [], hold = [];
+  for (const c of current) {
+    if (c.state === 'ok') rows.push({ ...c, live: 1 }); else if (c.state === 'stop') { stop.push({ ...c }); bump('停止：' + c.why); } else { hold.push(c); bump('そのまま：' + c.why); }
+  }
+  const have = new Set(); rows.sort((a, b) => b.score - a.score || b.profit - a.profit);
+  const keep = []; for (const r of rows) { const k = N(r.sku); if (k && have.has(k)) { stop.push({ ...r, why: '同じ品番の重なり' }); bump('停止：同じ品番の重なり'); } else { if (k) have.add(k); keep.push(r); } }
+  for (const h of hold) if (h.sku) have.add(N(h.sku));
+  const cands = []; for (const c of candidates.sort((a, b) => b.score - a.score || b.profit - a.profit)) { const k = N(c.sku); if (have.has(k)) continue; have.add(k); cands.push(c); }
+  // 同じ点なら今の出品を残す（意味のない入れ替えをしない）
+  const all = keep.concat(cands).sort((a, b) => b.score - a.score || (b.live || 0) - (a.live || 0) || b.profit - a.profit);
+  const room = Math.max(0, cap - hold.length), top = all.slice(0, room), rest = all.slice(room);
+  for (const r of rest) if (r.live) { if (r.wish > 0 || r.cart > 0) { top.push(r); } else { stop.push({ ...r, why: '上位に入らない' }); bump('停止：上位に入らない'); } }
+  while (top.length > room) { let i = top.length - 1; while (i >= 0 && top[i].live) i--; if (i < 0) break; top.splice(i, 1); }
+  const change = top.filter(r => r.live && r.price !== r.now), same = top.filter(r => r.live && r.price === r.now), add = top.filter(r => !r.live);
+  return { top, change, same, add, stop, hold, why };
+}
+const plain = s => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').normalize('NFC').replace(/[−–—]/g, '-').replace(/[’‘]/g, "'").replace(/[^\x20-\x7e　-ヿ一-鿿！-～・／★\n]/g, '').trim();
+export function buildProduct(c) {
+  const brand = plain(c.brandName), name = plain(`${brand} ${c.label} ${c.col[0]}`).slice(0, 60), sizes = c.sizes.length ? [...new Set(c.sizes.map(plain).filter(Boolean))].slice(0, 20) : ['ONE SIZE'];
+  const comments = `${name}\n★関税・送料込み／追加料金なし★\nご購入前の在庫確認・サイズのご相談を歓迎しています。\nBUYMAでのお支払い以外に、関税や送料はかかりません。\n\n在庫のあるサイズ：${sizes.join('／')}\nサイズ表記は買付先の表記です。サイズ感はお気軽にご相談ください。\n\n到着時の初期不良は到着後すぐにご連絡ください。買付先の在庫切れの場合はキャンセルとなり、全額返金となります。\n\n・正規取扱店から買付しています。\n・在庫は日々変動します。ご注文前に在庫確認のお問い合わせをいただけるとスムーズです。\n・お届けは、買付先から国内拠点まで7〜10日程度、発送後2〜3日程度が目安です（状況により前後します）。\n・モニター環境により実物と色味が異なる場合があります。\n・海外製品のため、新品でも小さな傷やシワがある場合があります。\nStyle No: ${plain(c.sku)}`.replace(/〜/g, '～');
+  const opts = [{ type: 'color', value: c.col[0], master_id: c.col[1], position: 1 }], vars = [];
+  sizes.forEach((s, j) => { opts.push({ type: 'size', value: s, master_id: 0, position: j + 1 }); vars.push({ options: [{ type: 'color', value: c.col[0] }, { type: 'size', value: s }], stock_type: 'purchase_for_order', order_quantity: 1 }); });
+  return { product: { control: 'publish', reference_number: `${c.shop}-${N(c.sku)}`, name, comments, brand_id: c.brandId, brand_name: brand, category_id: c.cat, price: c.price, order_quantity: 1,
+    available_until: new Date(Date.now() + 90 * 864e5 + 9 * 36e5).toISOString().slice(0, 10), buying_area_id: Number(String(c.area || '2003004') + '000'), buying_shop_name: c.shop, shipping_area_id: 1000022000,
+    style_numbers: [{ number: String(c.sku).slice(0, 40) }], shop_urls: [{ label: c.shop, url: c.url }], images: c.images.slice(0, 4).map((u, j) => ({ path: u, position: j + 1 })),
+    shipping_methods: [1049905, 1049906, 1049907, 1049908].map(x => ({ shipping_method_id: x })), options: opts, variants: vars } };
+}

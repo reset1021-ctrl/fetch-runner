@@ -1,0 +1,43 @@
+name: ichihon
+# BUYMA 一本プログラム（12/15）。この版は計画を出すだけで、BUYMAへは何も送らない。
+# 他店の最安の確認待ちが残っている間だけ、終わるたびに次の回を呼ぶ。全部済んだら止まる。
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: '1回の持ち時間（分）'
+        default: '45'
+permissions:
+  contents: read
+  id-token: write
+  actions: write
+concurrency:
+  group: ichihon
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - id: go
+        run: node --max-old-space-size=6000 ichihon.mjs
+        env:
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
+          MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
+          POOL_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
+          MAX_MIN: ${{ inputs.minutes }}
+      - if: steps.go.outputs.more == 'true'
+        run: gh workflow run ichihon.yml -R "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
