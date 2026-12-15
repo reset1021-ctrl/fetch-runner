@@ -22,7 +22,15 @@ async function read(id, range, must = true) {
 const base = u => String(u || '').split(/[?#]/)[0].replace(/\/$/, '').toLowerCase(), handle = u => (String(u || '').match(/\/products\/([^?#/]+)/) || [])[1];
 const ALIAS = { 'G&B': 'G_and_B', 'BRUNA ROSSO': 'BRUNA_ROSSO', 'le Noir': 'le_Noir', 'Le Noir': 'le_Noir' };
 
+// 送った物がBUYMAで本当に反映されたかを、件数だけ出す（受け付け＝反映ではないため）
+async function check() {
+  const hook = await read(API_LOG, "'webhook'!A2:G"), sent = (await read(OUT, "'送信記録'!A2:I")).filter(r => /^20/.test(String(r[6]))), n = {}, bump = k => { n[k] = (n[k] || 0) + 1; };
+  for (const r of sent) { const at = num(r[8]) - 60000, hit = hook.filter(h => Date.parse(h[0]) > at && ((r[2] && String(h[4] || '').replace(/\.0$/, '') === String(r[2])) || (r[3] && h[3] === r[3]) || (r[7] && h[2] === r[7]))).pop();
+    const price = hit && Number((String(hit[6]).match(/"price":(\d+)/) || [])[1]); bump(r[1] + '：' + (!hit ? '結果待ち' : /"errors"/.test(hit[6] || '') && !hit[5] ? '失敗 ' + ((String(hit[6]).match(/\["([^"]{1,60})"/) || [])[1] || '') : hit[5] + (r[1] === '変更' ? (price === num(r[5]) ? '・値段も一致' : '・値段が違う') : ''))); }
+  say('送った物の結果 ' + JSON.stringify(n));
+}
 async function main() {
+  if (process.env.LIVE === 'check') return check();
   const conf = Object.fromEntries((await read(OUT, "'設定'!A2:B")).map(r => [r[0], r[1]]));
   const cap = num(conf['出品の上限']) || 5000, set = { min: num(conf['最低利益']) ?? 1000, maxRate: num(conf['利益の上限割合']) || 0.4 };
   const shops = {}, fx = {}; let rates = {}; const banned = ['CONVERSE'];
