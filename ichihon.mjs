@@ -31,6 +31,7 @@ async function check() {
 }
 async function main() {
   if (process.env.LIVE === 'check') return check();
+  if (LIVE === 'yes') await check().catch(() => {});
   const conf = Object.fromEntries((await read(OUT, "'設定'!A2:B")).map(r => [r[0], r[1]]));
   const cap = num(conf['出品の上限']) || 5000, set = { min: num(conf['最低利益']) ?? 1000, maxRate: num(conf['利益の上限割合']) || 0.4 };
   const shops = {}, fx = {}; let rates = {}; const banned = ['CONVERSE'];

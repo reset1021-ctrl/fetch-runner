@@ -1,7 +1,11 @@
 name: ichihon
 # BUYMA 一本プログラム（12/15）。live が no の間は計画を出すだけで、BUYMAへは何も送らない。
 # 他店の最安の確認待ちが残っている間だけ、終わるたびに次の回を呼ぶ。全部済んだら止まる。
+# 一巡した後は、毎日この時刻に自分で始まる（日本時間 5:41 と 17:41。AIは使わない）
 on:
+  schedule:
+    - cron: '41 20 * * *'
+    - cron: '41 8 * * *'
   workflow_dispatch:
     inputs:
       minutes:
@@ -39,11 +43,11 @@ jobs:
           POOL_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
-          MAX_MIN: ${{ inputs.minutes }}
+          MAX_MIN: ${{ inputs.minutes || '45' }}
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
-          LIVE: ${{ inputs.live }}
+          LIVE: ${{ inputs.live || 'yes' }}
       - if: steps.go.outputs.more == 'true'
         run: gh workflow run ichihon.yml -R "$GITHUB_REPOSITORY" --ref main -f live="$LIVE"
         env:
           GH_TOKEN: ${{ github.token }}
-          LIVE: ${{ inputs.live }}
+          LIVE: ${{ inputs.live || 'yes' }}
