@@ -12,10 +12,19 @@ export function full(raw, id, control, price) {
   for (const k of KEYS) if (o[k] !== null && o[k] !== undefined && !(Array.isArray(o[k]) && !o[k].length)) p[k] = o[k];
   p.images = o.images.map(x => ({ path: x.path, position: x.position })).sort((a, b) => a.position - b.position); return p;
 }
+// 注文の知らせ（order/create・order/update）も同じ窓口に届く。商品の行と混ぜると「出品が消えた」と読みちがえるので分ける
+export const isOrder = r => { const x = String(r[6] || ''); return /"ordered_at"|"customer_id"|"pre_ordered_at"/.test(x) && /"product"\s*:\s*\{/.test(x); };
+// 注文ごとに、いちばん新しい1件だけ。お客様の名前・住所・電話は取り出さない
+export function ordersOf(rows) {
+  const m = new Map();
+  for (const r of rows) { if (!isOrder(r)) continue; let o; try { o = JSON.parse(r[6]); } catch { continue; } o = o.order || o; if (!o.id) continue; const p = o.product || {};
+    m.set(String(o.id), { at: r[0], id: String(o.id), status: String(o.status || ''), pid: String(p.id || ''), ref: p.reference_number || '', name: p.name || '', price: Number(o.unit_price) || 0, n: Number(o.amount) || 1, coupon: Number(o.coupon && o.coupon.price) || 0, opt: o.color_size_text || '', ordered: o.ordered_at || o.pre_ordered_at || '', due: o.shipping_deadline || '' }); }
+  return [...m.values()];
+}
 // BUYMAからの結果（webhookの記録）を今の出品に反映する。rows=[時刻,種類,受付番号,管理番号,商品ID,状態,生データ]
 export function reconcile(cur, rows) {
   const last = new Map(), bad = new Map(), byId = new Map(cur.map(c => [String(c.id), c])); let add = 0, del = 0, upd = 0;
-  for (const r of rows) { if (r[4] && r[5]) { last.set(String(r[4]).replace(/\.0$/, ''), r); if (r[3]) bad.delete(r[3]); } else if (r[3] && /"errors"/.test(r[6] || '')) bad.set(r[3], { at: Date.parse(r[0]) || 0, why: (String(r[6]).match(/\["([^"]{1,80})"/) || [])[1] || 'エラー' }); }
+  for (const r of rows) { if (isOrder(r)) continue; if (r[4] && r[5]) { last.set(String(r[4]).replace(/\.0$/, ''), r); if (r[3]) bad.delete(r[3]); } else if (r[3] && /"errors"/.test(r[6] || '')) bad.set(r[3], { at: Date.parse(r[0]) || 0, why: (String(r[6]).match(/\["([^"]{1,80})"/) || [])[1] || 'エラー' }); }
   for (const [id, r] of last) {
     const c = byId.get(id); if (r[5] === 'in_review') continue;
     if (r[5] !== 'public') { if (c) { byId.delete(id); del++; } continue; }
@@ -25,17 +34,22 @@ export function reconcile(cur, rows) {
   }
   return { cur: [...byId.values()], bad, add, del, upd };
 }
+export function waitUntil(log) {
+  const x = log.filter(r => Number(r[6]) === 429).slice(-1)[0]; if (!x) return { last: 0, until: 0 }; const last = Number(x[8]);
+  let u = Number((String(x[7]).match(/reset=(\d+)/) || [])[1]) || 0; if (u && u < 1e12) u *= 1000;
+  return { last, until: u > last && u < last + 26 * 36e5 ? u + 60000 : last + 60 * 60000 };
+}
 export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left, jst }) {
   const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) return say('送信：合言葉が無い');
-  // BUYMAのAPIは1日およそ2,500件まで（12/15 19:40〜12/16 01:05の2,500件目で429。残りが戻る時刻は公表されていない）。429の後は60分あけて1件から試す。確認（最安など）は止めずに続ける
-  const LOG = (await read(OUT, "'送信記録'!A2:I", false)).filter(x => Number(x[8])), l429 = Math.max(0, ...LOG.filter(x => Number(x[6]) === 429).slice(-50).map(x => Number(x[8]))); if (mode === 'yes' && Date.now() - l429 < 60 * 60000) { say(`送信：BUYMAの1日の上限に当たっているので、この回は送らない（前に断られたのは ${Math.round((Date.now() - l429) / 60000)}分前）`); return { halt: '' }; }
+  // BUYMAの商品APIは24時間2,500回まで（公式の説明）。最初の1回から数え、戻る時刻は429の返事の X-Rate-Limit-Reset にある。書いてあればその時刻まで、無ければ60分あけてから試す。確認（最安など）は止めずに続ける
+  const LOG = (await read(OUT, "'送信記録'!A2:I", false)).filter(x => Number(x[8])), w429 = waitUntil(LOG), l429 = w429.last; if (mode === 'yes' && Date.now() < w429.until) { say(`送信：BUYMAの1日の上限に当たっているので、この回は送らない（次に送れる見込み ${Math.round((w429.until - Date.now()) / 60000)}分後）`); return { halt: '' }; }
   // 値段の変更だけで1日分を使い切ると新規と停止が出せなくなるので、変更は24時間で1,200件まで（前に429で断られた時より後だけを数える。12/16 1:05に断られ、4:58には送れた）
   const CHG = Math.max(0, 1200 - LOG.filter(x => x[1] === '変更' && Number(x[6]) === 201 && Number(x[8]) > Math.max(l429, Date.now() - 864e5)).length);
   const token = async () => { const r = await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); const j = JSON.parse(await r.text()); if (j.halt) throw new Error('停止中の札が立っている'); if (!j.token) throw new Error('鍵をもらえない'); return j.token; };
   const P0 = P.stop.length, C0 = P.change.length; let tk = await token(), halt = '', rows = []; const st = {}, t = mode === 'test';
   const flush = async () => { if (rows.length) { await append(OUT, '送信記録', RH, rows); rows = []; } };
   async function post(kind, c, product) {
-    let code = 0, msg = ''; for (let i = 0; i < 2; i++) { try { const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Buyma-Personal-Shopper-Api-Access-Token': tk }, body: JSON.stringify({ product }), signal: AbortSignal.timeout(60000) }); code = r.status; const x = await r.text(); msg = x.slice(0, 300); if (code === 201) try { msg = JSON.parse(x).request_uid || ''; } catch { } } catch { code = 0; msg = '届かなかった'; } if (code === 401 && !i) { tk = await token(); continue; } break; }
+    let code = 0, msg = ''; for (let i = 0; i < 2; i++) { try { const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Buyma-Personal-Shopper-Api-Access-Token': tk }, body: JSON.stringify({ product }), signal: AbortSignal.timeout(60000) }); code = r.status; const x = await r.text(); msg = x.slice(0, 300); if (code === 429) { const u = Number(r.headers.get('x-rate-limit-reset')); msg = `reset=${u || 0} ` + msg; } if (code === 201) try { msg = JSON.parse(x).request_uid || ''; } catch { } } catch { code = 0; msg = '届かなかった'; } if (code === 401 && !i) { tk = await token(); continue; } break; }
     st[kind + code] = (st[kind + code] || 0) + 1; rows.push([jst(), kind, c.id || '', product.reference_number || c.ref || '', c.sku || '', product.price || '', code, msg, Date.now()]);
     if ([401, 403, 429].includes(code)) halt = `BUYMAが${code}を返したので止めた`; if (rows.length >= 20) await flush(); await sleep(1000); return code === 201 || code === 200;
   }

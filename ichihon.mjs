@@ -7,7 +7,7 @@ import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS } from './send-queue.mjs';
-import { reconcile, sendPlan } from './ichihon-send.mjs';
+import { reconcile, sendPlan, ordersOf } from './ichihon-send.mjs';
 import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
@@ -93,6 +93,8 @@ async function main() {
   // 反応（閲覧・ほしいもの）：公開の商品ページから読み直した新しい数字を使う（12/15 22:18 陽貴さん「進めて」）
   const RXH = ['商品ID', '閲覧', 'ほしいもの', 'カート', '時刻(ms)'], rx = new Map(), putRx = x => { const o = rx.get(String(x[0])); if (x[0] && num(x[4]) && (!o || num(o[4]) <= num(x[4]))) rx.set(String(x[0]), x); };
   (await read(OUT, "'反応'!A2:E", false)).forEach(putRx); const useRx = () => { for (const c of cur) { const x = rx.get(String(c.id)); if (x) { c.view = num(x[1]) || 0; c.wish = num(x[2]) || 0; c.cart = num(x[3]) || 0; } } }; useRx();
+  // 注文：新しい注文と、状態が変わった注文だけを「注文」タブへ（原価は計画を出した後に足す。お客様の情報は書かない）
+  const orders = ordersOf(hook);
   // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
   for (const [ref, b] of rec.bad) if (Date.now() - b.at < 7 * 864e5 && !/ブランド/.test(b.why)) for (const [k, x] of best) if (`${x.shop}-${k}` === ref) { best.delete(k); bump('前に送って失敗'); }
   const sent = new Map((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6]))) wait++; best.delete(k); }
@@ -109,6 +111,13 @@ async function main() {
     if (!N(c.sku) && it) c.sku = it.sku; if (!N(c.sku)) { c.state = 'hold'; c.why = '品番が分からない'; }
   }
 
+  if (orders.length) {
+    const OH = ['知らせの時刻', '取引ID', '状態', '商品ID', '仕入れ先', '品番', '商品名', '色・サイズ', '売値', '数', 'クーポン', '今の原価', '粗利の見込み', '注文の時刻', '発送の期限', '仕入れ先URL'];
+    const had = new Set((await read(OUT, "'注文'!A2:C", false)).map(r => r[1] + '|' + r[2])), P1 = new Map((await read(OUT, "'計画'!A2:Q", false)).filter(r => r[2]).map(r => [String(r[2]), r])), by = new Map(cur.map(c => [String(c.id), c]));
+    const rows = orders.filter(o => !had.has(o.id + '|' + o.status)).map(o => { const c = by.get(o.pid) || {}, p = P1.get(o.pid) || [], cost = c.cost || num(p[10]) || null;
+      return [jst(Date.parse(o.at)), o.id, o.status, o.pid, c.shop || p[3] || '', c.sku || p[4] || '', o.name, o.opt, o.price, o.n, o.coupon || '', cost || '', cost && o.price ? (profitOf(o.price, cost)) * o.n : '', o.ordered, o.due, c.url || p[16] || '']; });
+    if (rows.length) await append(OUT, '注文', OH, rows); say(`注文：これまで ${orders.length}件・今回あたらしく書いた ${rows.length}件`);
+  }
   if (Object.keys(noCost).length) say('原価が分からない理由 ' + JSON.stringify(noCost));
   // 1つの店の出品がまとめて「消えた」になる時は、店の表の形が変わった疑い。止めずにそのまま残す（12/15 SNSの53件が全部これになった）
   for (const sh of names) { const xs = cur.filter(c => c.shop === sh), g = xs.filter(c => c.why === '仕入れ先から消えた'); if (g.length >= 5 && g.length > xs.length * 0.3) for (const c of g) { c.state = 'hold'; c.why = '店の表とまとめて合わない（確かめが要る）'; } }
