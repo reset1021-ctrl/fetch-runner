@@ -1,6 +1,8 @@
 // Googleシートへの書き込み（公式の googleapis を使う標準の形）。
 // 認証は google-github-actions/auth が用意する「既定の認証」を使う（鍵の中身はここに書かない）。
 import { google } from 'googleapis';
+// 表の読み書きが1分の上限（429）に当たったら、15秒以上あけて最大5回やり直す（12/16 8:15 に出品の回がこれで止まった）。429は受け付けられていないので、書き込みをやり直しても二重にならない。5xxと返事なしの書き込みは二重になりうるので、やり直さない
+google.options({ retry: true, retryConfig: { retry: 5, retryDelay: 15000, httpMethodsToRetry: ['GET', 'PUT', 'POST'], statusCodesToRetry: [[429, 429]], noResponseRetries: 0 } });
 const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
 const api = google.sheets({ version: 'v4', auth });
 
