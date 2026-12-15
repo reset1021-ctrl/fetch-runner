@@ -1,0 +1,38 @@
+name: tomeru
+# 間違って出した出品の停止（手で起動する時だけ）。削除は使わない。AIなし
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'plan＝数えるだけ／yes＝停止を送る／check＝止まったか確かめる'
+        default: 'plan'
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: ichihon
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: node tomeru.mjs
+        env:
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
+          MODE: ${{ inputs.mode }}
+          FROM: '2026-12-16 07:06'
+          TO: '2026-12-16 07:18'
+          SHOP: 'thebs'
+          EXPECT: '113'
