@@ -62,7 +62,7 @@ async function main() {
     const detail = new Map();
     if (cfg.shopify[s]) for (const r of await read(RAW, `'S_${s}'!A2:P`)) detail.set(r[1], { name: r[3], type: r[4] + ' ' + r[5], sizes: String(r[10] || '').split('/').filter(Boolean), stock: r[11], url: r[12], price: num(r[7]), cur: r[14], images: String(r[15] || '').split(' ').filter(Boolean), at: r[13] });
     else for (const r of await read(LEDGER, `'L_${s}'!A2:M`, false)) { let z = []; try { z = JSON.parse(r[12] || '[]'); } catch { } const sizes = (Array.isArray(z) ? z : Object.keys(z)).filter(x => !(x && typeof x === 'object' && x.ok === 0)).map(x => x && typeof x === 'object' ? String(x.size || x.s || '') : String(x)).filter(Boolean); detail.set(base(r[2]), { name: r[4], type: [r[8], r[9], r[10]].join(' '), sizes, images: String(r[11] || '').split(' ').filter(Boolean) }); }
-    shopInfo[s] = { n: detail.size, complete: !!cfg.shopify[s] && rawState[s] && rawState[s][1] === 'はい' && detail.size > 100, detail };
+    shopInfo[s] = { n: detail.size, complete: !!cfg.shopify[s] && rawState[s] && rawState[s][1] === 'はい' && detail.size > 100 && detail.size >= (num(rawState[s][2]) || 0) * 0.95, detail };
     if (!tabs.has('P_' + s)) { bump('候補の表が無い店'); continue; }
     for (const r of await read(POOL, `'P_${s}'!A2:R`)) {
       seen++; const sku = String(r[3] || '').trim(), url = r[1]; if (!url) continue;
