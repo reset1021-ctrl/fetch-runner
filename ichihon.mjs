@@ -109,7 +109,10 @@ async function main() {
   const want = []; const day = 864e5, stale = (k, d) => { const m = minOf.get(k); return !m || Date.now() - m.at > d * day; };
   for (const c of cur) if (!c.state && stale(N(c.sku), 1)) want.push({ sku: c.sku, brand: c.brand, p: 1e9 + c.cart * 100 + c.wish * 10 + c.view });
   for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
-  want.sort((a, b) => b.p - a.p); const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = '', err = 0;
+  want.sort((a, b) => b.p - a.p);
+  // 候補3件につき今の出品1件の割合で混ぜる。今の出品だけを先に見ると、その間ずっと新規が0件になるため（12/15 20:14〜21:16に3回続けて起きた）
+  { const A = want.filter(w => w.p < 1e9), B = want.filter(w => w.p >= 1e9); want.length = 0; for (let i = 0, j = 0; i < A.length || j < B.length;) { for (let k = 0; k < 3 && i < A.length; k++) want.push(A[i++]); if (j < B.length) want.push(B[j++]); } }
+  const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = '', err = 0;
   const flush = async () => { if (buf.length) { await append(OUT, '最安', H, buf); buf = []; } };
   for (const w of want) {
     const k = N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE === 'yes' ? 13 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
