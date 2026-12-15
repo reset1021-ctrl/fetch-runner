@@ -8,7 +8,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, IMAGE_OK_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, sendPlan, ordersOf } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeKind, multOf, hoursAgo, coldPenalty, ngLike } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -33,6 +33,24 @@ async function check() {
   for (const r of sent) { const at = num(r[8]) - 60000, hit = hook.filter(h => Date.parse(h[0]) > at && ((r[2] && String(h[4] || '').replace(/\.0$/, '') === String(r[2])) || (r[3] && h[3] === r[3]) || (r[7] && h[2] === r[7]))).pop();
     const price = hit && Number((String(hit[6]).match(/"price":(\d+)/) || [])[1]); bump(r[1] + '：' + (!hit ? '結果待ち' : /"errors"/.test(hit[6] || '') && !hit[5] ? '失敗 ' + ((String(hit[6]).match(/\["([^"]{1,60})"/) || [])[1] || '') : hit[5] + (r[1] === '変更' ? (price === num(r[5]) ? '・値段も一致' : '・値段が違う') : ''))); }
   say('送った物の結果 ' + JSON.stringify(n));
+}
+// カタログ画像の試し：決めた1件だけを出す（12/16 7:59 陽貴さん「はい、1件だけ本番のBUYMAに出品して試してよいです」）。2回目は送らない。中身と値段は表にだけ書く
+async function tameshi(x, set) {
+  const imgs = String(process.env.IMGS || '').split(/[\s,]+/).filter(Boolean), put = (a, b) => append(OUT, '試し出品', ['時刻', '項目', '中身'], [[jst(), a, b]]);
+  if (!x) return say('試し：候補に無い（在庫切れか対象外）ので出さない');
+  if (!imgs.length || imgs.some(u => !u.startsWith('https://cdn-catalog-images.buyma.com/item/'))) return say('試し：カタログ以外の画像が混ざっているので出さない');
+  if ((await read(OUT, "'試し出品'!A2:C", false)).some(r => r[1] === '送信')) return say('試し：もう1件送っているので出さない');
+  if ((await read(OUT, "'送信記録'!A2:I", false)).some(r => r[1] === '新規' && N(r[4]) === N(x.sku))) return say('試し：同じ品番を前に送っているので出さない');
+  const r = await fetch(`https://www.buyma.com/r/${encodeURIComponent(x.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) });
+  if (r.status !== 200) return say(`試し：最安が読めない（${r.status}）ので出さない`);
+  const m = buymaSearch(await r.text(), x.sku, x.brand); if (!m.min) return say('試し：他店の値段が取れないので出さない');
+  const j = judge(x.cost, m, set, multOf(x.sku)); if (j.no) return say('試し：' + j.no + 'ので出さない');
+  const product = buildProduct({ ...x, ...j, images: imgs }).product; await put('計画', JSON.stringify({ 品番: x.sku, 店: x.shop, URL: x.url, 他店最安: m.min, 他店の数: m.cnt, 値段: j.price, 原価: x.cost, 利益: j.profit, サイズ: x.sizes, 商品名: product.name, 画像: product.images.length }));
+  if (process.env.MODE !== 'yes') return say('試し：計画だけ書いた（送っていない）');
+  const kv = await read(RAW, "'送信の合言葉'!A1:A2"), q = JSON.parse(await (await fetch(`${kv[1][0]}?op=ghjobs&n=0&key=${encodeURIComponent(kv[0][0])}`, { signal: AbortSignal.timeout(90000) })).text()); if (q.halt || !q.token) return say('試し：鍵をもらえない');
+  await put('送信', product.reference_number); const p = await fetch('https://personal-shopper-api.buyma.com/api/v1/products.json', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Buyma-Personal-Shopper-Api-Access-Token': q.token }, body: JSON.stringify({ product }), signal: AbortSignal.timeout(60000) }), t = await p.text();
+  await append(OUT, '送信記録', ['時刻', '区分', '商品ID', '管理番号', '品番', '値段', '応答', '受付番号・理由', '時刻(ms)'], [[jst(), '新規', '', product.reference_number, x.sku, j.price, p.status, t.slice(0, 300), Date.now()]]); await put('応答', p.status + ' ' + t.slice(0, 300)); say(`試し：1件送った・応答 ${p.status}`);
+  for (let i = 0; i < 12; i++) { await sleep(15000); hookMemo = null; const h = (await readHook(false)).filter(z => z[3] === product.reference_number && Date.parse(z[0]) > Date.now() - 36e5).pop(); if (h) { await put('BUYMAの結果', `${h[4] || ''} ${h[5] || ''} ${/"errors"/.test(h[6] || '') ? String(h[6]).slice(0, 300) : ''}`); say(`試し：BUYMAの結果 ${h[5] || '失敗'}`); if (h[5] !== 'in_review') return; } }
 }
 async function main() {
   if (process.env.LIVE === 'check') return check();
@@ -89,6 +107,7 @@ async function main() {
   if (best.size < 500) throw new Error('候補が少なすぎる。仕入れ先の表が壊れている疑いのため、計画を書かずに止める');
   // 候補の一覧だけを表に書いて終わる（kouho.yml から手で起動した時だけ。BUYMAへは何も送らない。12/16 カタログとの照合用）
   if (process.env.KOUHO) { await replaceAll(OUT, '候補品番', ['品番(正規化)', '品番', '仕入れ先', 'ブランド番号', '色番号', '種類番号', '原価'], [...best].map(([k, x]) => [k, x.sku, x.shop, x.brandId, x.col[1], x.cat, x.cost])); return say(`候補の一覧を書いた ${best.size}件`); }
+  if (process.env.TAMESHI) return tameshi(best.get(N(process.env.TAMESHI)), set);
   { let z = 0; for (const [k, v] of best) if (NEW_HOLD_SHOPS.has(v.shop) || !IMAGE_OK_SHOPS.has(v.shop)) { best.delete(k); z++; } if (z) say(`画像の確かめ待ちで新規を止めている店 ${names.filter(s => NEW_HOLD_SHOPS.has(s) || !IMAGE_OK_SHOPS.has(s)).length}店・候補 ${z}件（出品中の物はそのまま続ける）`); }
 
   // 今の出品：仕入れ先の今の値段・在庫を当てる

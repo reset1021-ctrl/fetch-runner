@@ -2,6 +2,16 @@ name: kouho
 # 新規の候補の品番を表に書く（12/16 カタログとの照合用）。BUYMAへは送らない。AIなし。手で起動する
 on:
   workflow_dispatch:
+    inputs:
+      tameshi:
+        description: '空＝候補の一覧を書くだけ／品番＝その1件だけをカタログ画像で試す'
+        default: ''
+      imgs:
+        description: 'カタログ画像の住所（空白区切り）'
+        default: ''
+      mode:
+        description: 'plan＝計画だけ／yes＝1件送る'
+        default: 'plan'
 permissions:
   contents: read
   id-token: write
@@ -21,7 +31,11 @@ jobs:
           service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
       - run: node --max-old-space-size=6000 ichihon.mjs
         env:
-          KOUHO: '1'
+          KOUHO: ${{ inputs.tameshi == '' && '1' || '' }}
+          TAMESHI: ${{ inputs.tameshi }}
+          IMGS: ${{ inputs.imgs }}
+          MODE: ${{ inputs.mode }}
+          API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
           LIVE: 'no'
           MAX_MIN: '15'
           OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
