@@ -21,8 +21,13 @@ async function main() {
   const beat = (await read(OUT, "'動作'!A2:C"))[0] || []; if (process.env.FORCE !== '1' && num(beat[1]) && Date.now() - num(beat[1]) < EVERY * 60000) return say('注文の確認：前の確認から間もないのでとばす');
   const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) throw new Error('合言葉が無い');
   const tk = JSON.parse(await (await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) })).text()).token; if (!tk) throw new Error('鍵をもらえない');
-  let u = 'https://personal-shopper-api.buyma.com/api/v1/orders.json?status=any', list = [], st = 0;
-  for (let i = 0; u && i < 10; i++) { const r = await fetch(u, { headers: { 'X-Buyma-Personal-Shopper-Api-Access-Token': tk }, signal: AbortSignal.timeout(60000) }); st = r.status; if (st !== 200) break; const j = JSON.parse(await r.text()); list.push(...(Array.isArray(j) ? j : j.orders || [])); u = (String(r.headers.get('link') || '').match(/<([^>]+)>;\s*rel="?next"?/) || [])[1] || ''; await sleep(1000); }
+  const H = { 'X-Buyma-Personal-Shopper-Api-Access-Token': tk }, B = 'https://personal-shopper-api.buyma.com/api/v1/orders.json'; let list = [], st = 0; const tried = [];
+  // 12/16 06:37：画面には受注が1件あるのに、status=any では0件が返った。0件の時は別の聞き方でも確かめ、どの聞き方で何件かを記録に残す（中身は出さない）
+  for (const q of ['?status=any', '', '?status=new', '?status=any&ordered_at_min=2026-11-01']) {
+    let u = B + q, got = [], shape = ''; for (let i = 0; u && i < 10; i++) { const r = await fetch(u, { headers: H, signal: AbortSignal.timeout(60000) }); st = r.status; const x = await r.text(); if (st !== 200) break; const j = JSON.parse(x); shape = Array.isArray(j) ? '配列' : '箱:' + Object.keys(j).slice(0, 5).join('/'); got.push(...(Array.isArray(j) ? j : j.orders || [])); u = (String(r.headers.get('link') || '').match(/<([^>]+)>;\s*rel="?next"?/) || [])[1] || ''; await sleep(1000); }
+    tried.push(`${q || '条件なし'}＝${st}・${got.length}件・${shape}`); if (got.length) { list = got; break; } if (st === 401 || st === 403 || st === 429) break; await sleep(1000);
+  }
+  say('注文の聞き方 ' + tried.join(' ／ '));
   const cnt = {}; for (const o of list) cnt[ST[o.status] || o.status] = (cnt[ST[o.status] || o.status] || 0) + 1; say(`注文の確認：応答 ${st}・BUYMAにある注文 ${list.length}件 ${JSON.stringify(cnt)}`);
   const rows0 = await read(ORD, "'注文'!A2:S"), had = new Set(rows0.map(r => r[1] + '|' + r[2])), add = [];
   const bad = async (id, why) => { const last = rows0.filter(r => r[1] === id).pop(); const h = last ? hoursAgo(last[0]) : null; if (h === null || h > 6) add.push([jst(), id, '異常', '', '', '', why]); };
@@ -39,8 +44,13 @@ async function main() {
     const rs = JSON.parse(await (await g('runs?per_page=5')).text()).workflow_runs || [], live = rs.some(r => ['in_progress', 'queued', 'pending', 'waiting'].includes(r.status)), last = Math.max(0, ...rs.filter(r => r.status === 'completed').map(r => Date.parse(r.updated_at))), fail = rs.filter(r => r.status === 'completed').slice(0, 2).every(r => r.conclusion !== 'success') && rs.filter(r => r.status === 'completed').length >= 2;
     if (!live && Date.now() - last > 3 * 36e5) { const d = await g('dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { live: 'yes' } }) }); await bad('出品のプログラム', `3時間動いていなかった。起こし直した（応答 ${d.status}）`); } else if (fail) await bad('出品のプログラム', '2回続けて失敗した');
   } catch { say('出品のプログラムの見張りは、この回は見られなかった'); }
+  // 取得の鎖（注文の確認もここで回る）が90分動いていなければ起こし直す。出品のプログラムの側からも同じ確認をするので、互いに見張る形になる
+  if (process.env.GH_TOKEN && process.env.GITHUB_REPOSITORY) try {
+    const g = (p, o) => fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/fetch.yml/${p}`, { ...o, headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(30000) });
+    const rs = JSON.parse(await (await g('runs?event=workflow_dispatch&per_page=10')).text()).workflow_runs; if (rs && !rs.some(r => r.status !== 'completed') && Date.now() - Math.max(0, ...rs.map(r => Date.parse(r.updated_at))) > 90 * 60000) { const d = await g('dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { mode: 'hourly' } }) }); await bad('取得の鎖', `90分動いていなかった。起こし直した（応答 ${d.status}）`); }
+  } catch { say('取得の鎖の見張りは、この回は見られなかった'); }
   const old = (await read(RAW, "'状態'!A2:G")).map(r => [r[0], hoursAgo(r[6])]).filter(x => x[1] === null || x[1] > 30).map(x => x[0]); if (old.length) await bad('店の表', '30時間より古い店：' + old.join('・'));
-  if (add.length) await append(ORD, '注文', OH, add); await replaceAll(OUT, '動作', ['注文の確認の時刻', '時刻(ms)', 'BUYMAにある注文の数'], [[jst(), Date.now(), list.length]]);
+  if (add.length) await append(ORD, '注文', OH, add); await replaceAll(OUT, '動作', ['注文の確認の時刻', '時刻(ms)', 'BUYMAにある注文の数'], [[jst(), Date.now(), list.length]]); await replaceAll(ORD, '最後に動いた時刻', ['注文の確認の時刻', 'BUYMAにある注文の数', '聞き方と結果'], [[jst(), list.length, tried.join(' ／ ')]]);
   say(`注文一覧に足した行 ${add.length}件（うち新しい注文 ${P.filter(o => o.fresh).length}件・異常 ${add.filter(r => r[2] === '異常').length}件）`);
 }
 if (process.argv[1] && process.argv[1].endsWith('orders.mjs')) main().catch(e => { say('注文の確認でエラー：' + String(e && e.message || e).slice(0, 120)); process.exit(1); });

@@ -35,7 +35,13 @@ jobs:
           workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
           service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
       - id: go
-        run: node --max-old-space-size=6000 ichihon.mjs
+        # 本体が動いている間（約40〜50分）も、10分おきに注文を確かめる（AIは使わない）
+        run: |
+          (while sleep 600; do node orders.mjs || true; done) &
+          LP=$!; RC=0
+          node --max-old-space-size=6000 ichihon.mjs || RC=$?
+          kill $LP 2>/dev/null || true
+          exit $RC
         env:
           OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
           MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
@@ -45,6 +51,7 @@ jobs:
           MAX_MIN: ${{ inputs.minutes || '54' }}
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
           LIVE: ${{ inputs.live || 'yes' }}
+          GH_TOKEN: ${{ github.token }}
       - name: 注文の確認（AIなし・公式の受注API）
         if: always()
         continue-on-error: true

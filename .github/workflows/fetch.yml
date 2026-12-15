@@ -75,7 +75,13 @@ jobs:
         with:
           workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
           service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
-      - run: node runner.mjs "${{ matrix.mode }}"
+      # 全店の取り直し（約48分）の間は次の鎖が待つので、その間も10分おきに注文を確かめる（AIは使わない）
+      - run: |
+          (while sleep 600; do node orders.mjs || true; done) &
+          LP=$!; RC=0
+          node runner.mjs "${{ matrix.mode }}" || RC=$?
+          kill $LP 2>/dev/null || true
+          exit $RC
         env:
           SHEET_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
           MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
@@ -83,6 +89,7 @@ jobs:
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'   # ★台帳専用スプレッドシートのIDをここへ（空の間は旧巡回のまま）
           MAX_MIN: '50'
           PART: ${{ needs.plan.outputs.part }}
+          GH_TOKEN: ${{ github.token }}
       # 注文の確認（AIは使わない）。この鎖は数分おきに回るので、10分に1回だけ公式の受注APIを見る。失敗しても取得の鎖は止めない
       - if: always() && matrix.mode == 'pages'
         continue-on-error: true

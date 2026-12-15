@@ -141,3 +141,6 @@ export function sizeFix(raw, inStock) {
 export const hoursAgo = (s, now = Date.now()) => { const t = Date.parse(String(s || '').trim().replace(' ', 'T').slice(0, 16) + ':00+09:00'); return Number.isFinite(t) ? (now - t) / 36e5 : null; };
 // 出してから14日たっても閲覧もほしいものも0の出品は点を下げ、候補と入れ替わりやすくする
 export const coldPenalty = (pub, rx, now = Date.now()) => { const h = hoursAgo(String(pub || '').replace(/\//g, '-'), now); return h !== null && h > 14 * 24 && rx && !Number(rx[1]) && !Number(rx[2]) ? -3 : 0; };
+// BUYMAで非承認になった18件のうち、品番が分からない12件の代わりの除外（12/16）。同じブランド・種類・色の物は新しく出さない。色が空の物は色を問わない
+const NGX = [['RICKOWENS', /帽子|キャップ|ハット/, 'グレー'], ['RICKOWENS', /トートバッグ/, 'グレー'], ['RICKOWENS', /スニーカー/, 'グリーン'], ['COLMAR', /ジャケット|ブルゾン/, 'ベージュ'], ['FABIANAFILIPPI', /ジャケット|ブルゾン/, ''], ['PARAJUMPERS', /ジャケット|ブルゾン/, ''], ['MOORER', /ジャケット|ブルゾン/, 'グリーン'], ['PAULSHARK', /ジャケット|ブルゾン/, ''], ['SEALUP', /ジャケット|ブルゾン/, 'グリーン']];
+export const ngLike = (brand, label, col) => NGX.some(x => N(brand).includes(x[0]) && x[1].test(label) && (!x[2] || x[2] === col));

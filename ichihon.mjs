@@ -8,7 +8,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, blockReason } from './send-queue.mjs';
 import { reconcile, sendPlan, ordersOf } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeKind, multOf, hoursAgo, coldPenalty } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeKind, multOf, hoursAgo, coldPenalty, ngLike } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -76,7 +76,7 @@ async function main() {
       const age = hoursAgo(d.at); if (cfg.shopify[s] && (age === null || age > 72)) { bump(age === null ? '店で見た時刻が分からない' : '店で見たのが3日より前'); continue; }
       const bid = brandId.get(N(it.brand)); if (!bid) { bump('BUYMAにブランド番号が無い'); continue; }
       const c = classify(it.dname && !/^(donna|uomo)$/i.test(it.name) ? it.name + ' ' + it.dname : it.dname || it.name, url, it.type + ' ' + it.name, s);
-      if (c.no) { bump(c.no); continue; } if (!c.col) { bump('色が決まらない'); continue; }
+      if (c.no) { bump(c.no); continue; } if (!c.col) { bump('色が決まらない'); continue; } if (ngLike(it.brand, c.label, c.col[0])) { bump('非承認と同じブランド・種類・色'); continue; }
       if (!it.images.length) { bump('画像が無い'); continue; } if (!it.sizes.length && !c.free) { bump('サイズが無い（服・靴）'); continue; }
       const cost = costOf(s, shops[s], it.price, it.cur, c.duty, fx, rates); if (cost === null) { bump('原価が出せない'); continue; }
       const x = { ...it, brandId: bid, brandName: it.brand, cat: c.id, label: c.label, col: c.col, cost, area: shops[s].area }, k = N(sku), b = best.get(k); if (!b || cost < b.cost) best.set(k, x);
