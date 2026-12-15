@@ -51,7 +51,8 @@ async function pageAll(base, onPage, startPage = 1) {   // 1つの一覧を star
     st = g.st; if (g.st !== 200) break;
     let ps = []; try { ps = JSON.parse(g.body).products || []; } catch { st = 'json'; break; }
     pages++; onPage(ps);
-    if (ps.length < 250) return { st: 200, pages, end: true };
+    // 終わりは「0件のページ」で決める。隠した商品がある店は途中のページでも250件より少なく返すため（12/16 SNSが1ページ目の234件で止まっていた）
+    if (!ps.length) return { st: 200, pages, end: true };
   }
   return { st, pages, end: false };
 }
