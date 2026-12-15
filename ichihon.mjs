@@ -78,6 +78,9 @@ async function main() {
     if (!N(c.sku) && it) c.sku = it.sku; if (!N(c.sku)) { c.state = 'hold'; c.why = '品番が分からない'; }
   }
 
+  // 1つの店の出品がまとめて「消えた」になる時は、店の表の形が変わった疑い。止めずにそのまま残す（12/15 SNSの53件が全部これになった）
+  for (const sh of names) { const xs = cur.filter(c => c.shop === sh), g = xs.filter(c => c.why === '仕入れ先から消えた'); if (g.length >= 5 && g.length > xs.length * 0.3) for (const c of g) { c.state = 'hold'; c.why = '店の表とまとめて合わない（確かめが要る）'; } }
+
   // 他店の最安：新しい順に1つ。今の出品→良さそうな候補の順に、持ち時間いっぱい確かめる
   const H = ['品番(正規化)', '品番', '他店最安', '件数', '最安の店', '時刻(ms)', '時刻(JST)'], minOf = new Map();
   const put = r => { const at = num(r[5]); if (!r[0] || !at || Date.now() - at > 5 * 864e5 || /応答(?!404)/.test(r[4] || '')) return; const o = minOf.get(r[0]); if (!o || o.at < at) minOf.set(r[0], { min: num(r[2]) || 0, cnt: num(r[3]) || 0, at }); };
