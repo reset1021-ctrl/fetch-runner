@@ -2,12 +2,12 @@
 // 対象は送信記録で「新規・201」だった物のうち、決めた時刻の間の物だけ。件数か店が1件でも合わなければ何も送らない。公開の記録には件数だけを出す。
 import { google } from 'googleapis';
 import { append, replaceAll } from './sheets.mjs';
-import { full, isOrder, RH } from './ichihon-send.mjs';
+import { full, isOrder, RH, updAt } from './ichihon-send.mjs';
 const { OUT, RAW_SHEET_ID: RAW, API_LOG, MODE = 'plan', FROM, TO, SHOP, EXPECT } = process.env, API = 'https://personal-shopper-api.buyma.com/api/v1/products.json', sleep = ms => new Promise(r => setTimeout(r, ms)), jst = () => new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16).replace('T', ' ');
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) }), read = async (id, range) => { try { return (await api.spreadsheets.values.get({ spreadsheetId: id, range })).data.values || []; } catch (e) { if ((e.code || e.status) === 400) return []; throw new Error('表を読めない'); } };
 const g = (x, re) => (String(x || '').match(re) || [])[1] || '', count = a => JSON.stringify(a.reduce((o, k) => (o[k] = (o[k] || 0) + 1, o), {}));
 const refs = new Map((await read(OUT, "'送信記録'!A2:I")).filter(r => r[1] === '新規' && String(r[6]) === '201' && r[0] >= FROM && r[0] <= TO).map(r => [r[3], r]));
-const hist = new Map(), last = new Map(); for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`); for (const r of x) if (!isOrder(r) && refs.has(r[3])) { hist.set(r[3], [...(hist.get(r[3]) || []), String(r[0]).slice(5, 19) + ' ' + (r[5] || 'エラー') + ' 更新' + (String(r[6] || '').match(/"updated_at":"([^"]+)"/) || [])[1]]); const o = last.get(r[3]) || {}; last.set(r[3], { id: String(r[4] || o.id || '').replace(/\.0$/, ''), st: r[5] || (/"errors"/.test(r[6] || '') ? '出せなかった' : ''), raw: /"variants"/.test(r[6] || '') ? r[6] : o.raw }); } if (x.length < 3900) break; }
+const hist = new Map(), last = new Map(); for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`); for (const r of x) if (!isOrder(r) && refs.has(r[3])) { hist.set(r[3], [...(hist.get(r[3]) || []), String(r[0]).slice(5, 19) + ' ' + (r[5] || 'エラー') + ' 更新' + (String(r[6] || '').match(/"updated_at":"([^"]+)"/) || [])[1]]); const o = last.get(r[3]) || {}; if (o.at > updAt(r)) continue; last.set(r[3], { at: updAt(r), id: String(r[4] || o.id || '').replace(/\.0$/, ''), st: r[5] || (/"errors"/.test(r[6] || '') ? '出せなかった' : ''), raw: /"variants"/.test(r[6] || '') ? r[6] : o.raw }); } if (x.length < 3900) break; }
 const T = [...refs.keys()].map(ref => ({ ref, sku: refs.get(ref)[4], ...(last.get(ref) || { st: '結果待ち' }) })), shop = t => g(t.raw, /"buying_shop_name":"([^"]*)"/) || '不明';
 console.log(`対象 ${T.length}件・店 ${count(T.map(shop))}・今の状態 ${count(T.map(t => t.st))}`);
 for (const t of T.filter(x => x.st === 'public').slice(0, 4)) console.log('公開のままの記録の並び：' + hist.get(t.ref).join(' → '));

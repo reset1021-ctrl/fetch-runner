@@ -22,10 +22,12 @@ export function ordersOf(rows) {
     m.set(String(o.id), { at: r[0], id: String(o.id), status: String(o.status || ''), pid: String(p.id || ''), ref: p.reference_number || '', name: p.name || '', price: Number(o.unit_price) || 0, n: Number(o.amount) || 1, coupon: Number(o.coupon && o.coupon.price) || 0, opt: o.color_size_text || '', ordered: o.ordered_at || o.pre_ordered_at || '', due: o.shipping_deadline || '' }); }
   return [...m.values()];
 }
+// BUYMAは古い知らせを後から送り直してくる（12/16 7:53 に確認）。届いた順ではなく、中身の更新時刻で新しい方を使う。時刻が無ければ届いた時刻
+export const updAt = r => Date.parse((String(r[6] || '').match(/"updated_at":"([^"]+)"/) || [])[1] || '') || Date.parse(r[0]) || 0;
 // BUYMAからの結果（webhookの記録）を今の出品に反映する。rows=[時刻,種類,受付番号,管理番号,商品ID,状態,生データ]
 export function reconcile(cur, rows) {
   const last = new Map(), bad = new Map(), byId = new Map(cur.map(c => [String(c.id), c])); let add = 0, del = 0, upd = 0;
-  for (const r of rows) { if (isOrder(r)) continue; if (r[4] && r[5]) { last.set(String(r[4]).replace(/\.0$/, ''), r); if (r[3]) bad.delete(r[3]); } else if (r[3] && /"errors"/.test(r[6] || '')) bad.set(r[3], { at: Date.parse(r[0]) || 0, why: (String(r[6]).match(/\["([^"]{1,80})"/) || [])[1] || 'エラー' }); }
+  for (const r of rows) { if (isOrder(r)) continue; if (r[4] && r[5]) { const id = String(r[4]).replace(/\.0$/, ''); if (last.has(id) && updAt(last.get(id)) > updAt(r)) continue; last.set(id, r); if (r[3]) bad.delete(r[3]); } else if (r[3] && /"errors"/.test(r[6] || '')) bad.set(r[3], { at: Date.parse(r[0]) || 0, why: (String(r[6]).match(/\["([^"]{1,80})"/) || [])[1] || 'エラー' }); }
   for (const [id, r] of last) {
     const c = byId.get(id); if (r[5] === 'in_review') continue;
     if (r[5] !== 'public') { if (c) { byId.delete(id); del++; } continue; }
