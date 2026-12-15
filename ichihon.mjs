@@ -121,6 +121,7 @@ async function main() {
   // 注文の一覧は orders.mjs が公式の受注APIから書く。ここでは注文の確認が止まっていないかだけを見張る
   { const b = (await read(OUT, "'動作'!A2:C", false))[0] || [], h = num(b[1]) ? (Date.now() - num(b[1])) / 36e5 : null; say(`窓口の記録にある注文 ${orders.length}件・注文の確認は ${h === null ? '記録なし' : Math.round(h * 60) + '分前'}`); if (h === null || h > 2) await append(ORD, '注文', ['知らせの時刻', '取引ID', '状態', '商品ID', '仕入れ先', '品番', '商品名'], [[jst(), '注文の確認', '異常', '', '', '', '注文の確認が2時間以上動いていない']]).catch(() => { }); }
   say('サイズごとの在庫の対象 ' + JSON.stringify(sk));
+  { const z = {}; for (const c of cur) z[c.shop || '不明'] = (z[c.shop || '不明'] || 0) + 1; say('店ごとの今の出品 ' + JSON.stringify(Object.fromEntries(Object.entries(z).sort((a, b) => b[1] - a[1])))); }
   if (Object.keys(noCost).length) say('原価が分からない理由 ' + JSON.stringify(noCost));
   // 1つの店の出品がまとめて「消えた」になる時は、店の表の形が変わった疑い。止めずにそのまま残す（12/15 SNSの53件が全部これになった）
   for (const sh of names) { const xs = cur.filter(c => c.shop === sh), g = xs.filter(c => c.why === '仕入れ先から消えた'); if (g.length >= 5 && g.length > xs.length * 0.3) for (const c of g) { c.state = 'hold'; c.why = '店の表とまとめて合わない（確かめが要る）'; } }
