@@ -7,7 +7,8 @@ export const N = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const fee = price => price < 10000 ? 55 : price < 20000 ? 110 : price < 100000 ? 165 : 220;
 // 後ろの3つはBUYMAで非承認になった品番（12/16 画面で確かめた18件のうち品番がある物。コンバースはブランドごと除外）
 export const EXCLUDE_SKUS = new Set(['DRW00814AW00781100-3', '11523018091809-3', '21MMOW201B110687G359', 'SGD08619AMF0036', 'KCL077YMW103TAVIT'].map(N));
-export const FORBIDDEN_SHOPS = new Set(['World_Class_Fashion', 'THE_WEBSTER', 'THE WEBSTER', 'The_Double_F', 'MICHELE_FRANZESE']);
+// 画像権利の分類が終わるまで止める店（12/16 06:27 陽貴さん「不明は今すぐ止める」）。分類で「可」になった店は外す
+export const FORBIDDEN_SHOPS = new Set(['World_Class_Fashion', 'THE_WEBSTER', 'THE WEBSTER', 'The_Double_F', 'MICHELE_FRANZESE', 'italist', 'ANTONIOLI', 'G_and_B', 'BIFFI', 'Feuille_Shop', 'BRUNA_ROSSO', 'SIEBENTASCHEN', 'SVRN', 'colognese', 'END', 'JULIAN', 'Le_Lunetier_Milano', 'SLAMJAM', 'WISE_BOUTIQUE', 'le_Noir', 'nugnes1920', 'SNS']);
 
 // 同一商品判定: 品番（空白・ハイフン除去・大文字）とブランド名の両方が
 // BUYMA検索結果ブロック内に現れること。ブランド不明なら品番のみで判定し理由に明記。
