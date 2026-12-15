@@ -29,8 +29,8 @@ export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left
   const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) return say('送信：合言葉が無い');
   // BUYMAのAPIは1日およそ2,500件まで（12/15 19:40〜12/16 01:05の2,500件目で429。残りが戻る時刻は公表されていない）。429の後は60分あけて1件から試す。確認（最安など）は止めずに続ける
   const LOG = (await read(OUT, "'送信記録'!A2:I", false)).filter(x => Number(x[8])), l429 = Math.max(0, ...LOG.filter(x => Number(x[6]) === 429).slice(-50).map(x => Number(x[8]))); if (mode === 'yes' && Date.now() - l429 < 60 * 60000) { say(`送信：BUYMAの1日の上限に当たっているので、この回は送らない（前に断られたのは ${Math.round((Date.now() - l429) / 60000)}分前）`); return { halt: '' }; }
-  // 値段の変更だけで1日分を使い切ると新規と停止が出せなくなるので、変更は24時間で1,200件まで
-  const CHG = Math.max(0, 1200 - LOG.filter(x => x[1] === '変更' && Number(x[6]) === 201 && Date.now() - Number(x[8]) < 864e5).length);
+  // 値段の変更だけで1日分を使い切ると新規と停止が出せなくなるので、変更は24時間で1,200件まで（前に429で断られた時より後だけを数える。12/16 1:05に断られ、4:58には送れた）
+  const CHG = Math.max(0, 1200 - LOG.filter(x => x[1] === '変更' && Number(x[6]) === 201 && Number(x[8]) > Math.max(l429, Date.now() - 864e5)).length);
   const token = async () => { const r = await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); const j = JSON.parse(await r.text()); if (j.halt) throw new Error('停止中の札が立っている'); if (!j.token) throw new Error('鍵をもらえない'); return j.token; };
   const P0 = P.stop.length, C0 = P.change.length; let tk = await token(), halt = '', rows = []; const st = {}, t = mode === 'test';
   const flush = async () => { if (rows.length) { await append(OUT, '送信記録', RH, rows); rows = []; } };
