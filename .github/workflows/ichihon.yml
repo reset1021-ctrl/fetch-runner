@@ -45,6 +45,14 @@ jobs:
           MAX_MIN: ${{ inputs.minutes || '54' }}
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
           LIVE: ${{ inputs.live || 'yes' }}
+      - name: 注文の確認（AIなし・公式の受注API）
+        if: always()
+        continue-on-error: true
+        run: node orders.mjs
+        env:
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          GH_TOKEN: ${{ github.token }}
+          EVERY_MIN: '10'
       - if: steps.go.outputs.more == 'true'
         run: gh workflow run ichihon.yml -R "$GITHUB_REPOSITORY" --ref main -f live="$LIVE"
         env:
