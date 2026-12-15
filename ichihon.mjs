@@ -67,7 +67,9 @@ async function main() {
   // 今の出品：仕入れ先の今の値段・在庫を当てる
   let cur = (await read(OUT, "'今の出品'!A2:M")).filter(r => r[0]).map(r => ({ id: r[0], ref: r[1], sku: r[2] || '', brand: r[3], name: r[4], shop: ALIAS[r[5]] || r[5] || '', url: r[6], now: num(r[7]), old: num(r[8]), view: num(r[9]) || 0, wish: num(r[10]) || 0, cart: num(r[11]) || 0 }));
   if (cur.length < 1000) throw new Error('今の出品が読めていない疑いのため止める');
-  const rec = reconcile(cur, await read(API_LOG, "'webhook'!A2:G")); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
+  // 結果の表が読めない間は、計画は控えの一覧で出す。本番（yes）は結果を確かめられないので始めない
+  const hook = API_LOG ? await read(API_LOG, "'webhook'!A2:G", LIVE === 'yes') : []; if (!hook.length) { say('BUYMAからの結果の表が読めない（計画だけ続ける）'); if (LIVE === 'yes') throw new Error('結果の表が読めないので本番を始めない'); }
+  const rec = reconcile(cur, hook); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
   say(`BUYMAからの結果を反映：増えた ${rec.add}・減った ${rec.del}・値段が変わった ${rec.upd} → 今の出品 ${cur.length}件`);
   // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
   for (const [ref, b] of rec.bad) if (Date.now() - b.at < 7 * 864e5 && !/ブランド/.test(b.why)) for (const [k, x] of best) if (`${x.shop}-${k}` === ref) { best.delete(k); bump('前に送って失敗'); }
