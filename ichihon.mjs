@@ -8,7 +8,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS } from './send-queue.mjs';
 import { reconcile, sendPlan } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -83,6 +83,9 @@ async function main() {
   const hook = API_LOG ? await readHook(LIVE === 'yes') : []; if (!hook.length) { say('BUYMAからの結果の表が読めない（計画だけ続ける）'); if (LIVE === 'yes') throw new Error('結果の表が読めないので本番を始めない'); }
   const rec = reconcile(cur, hook); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
   say(`BUYMAからの結果を反映：増えた ${rec.add}・減った ${rec.del}・値段が変わった ${rec.upd} → 今の出品 ${cur.length}件`);
+  // 反応（閲覧・ほしいもの）：公開の商品ページから読み直した新しい数字を使う（12/15 22:18 陽貴さん「進めて」）
+  const RXH = ['商品ID', '閲覧', 'ほしいもの', 'カート', '時刻(ms)'], rx = new Map(), putRx = x => { const o = rx.get(String(x[0])); if (x[0] && num(x[4]) && (!o || num(o[4]) <= num(x[4]))) rx.set(String(x[0]), x); };
+  (await read(OUT, "'反応'!A2:E", false)).forEach(putRx); const useRx = () => { for (const c of cur) { const x = rx.get(String(c.id)); if (x) { c.view = num(x[1]) || 0; c.wish = num(x[2]) || 0; c.cart = num(x[3]) || 0; } } }; useRx();
   // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
   for (const [ref, b] of rec.bad) if (Date.now() - b.at < 7 * 864e5 && !/ブランド/.test(b.why)) for (const [k, x] of best) if (`${x.shop}-${k}` === ref) { best.delete(k); bump('前に送って失敗'); }
   const sent = new Map((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6]))) wait++; best.delete(k); }
@@ -124,17 +127,24 @@ async function main() {
   want.sort((a, b) => b.p - a.p);
   // 候補3件につき今の出品1件の割合で混ぜる。今の出品だけを先に見ると、その間ずっと新規が0件になるため（12/15 20:14〜21:16に3回続けて起きた）
   { const A = want.filter(w => w.p < 1e9), B = want.filter(w => w.p >= 1e9); want.length = 0; for (let i = 0, j = 0; i < A.length || j < B.length;) { for (let k = 0; k < 3 && i < A.length; k++) want.push(A[i++]); if (j < B.length) want.push(B[j++]); } }
+  // 反応の読み直し：7日たった出品を古い順に、最安の確認8件につき1件の割合で混ぜる
+  { const R = cur.map(c => ({ id: String(c.id), at: num((rx.get(String(c.id)) || [])[4]) || 0 })).filter(x => Date.now() - x.at > 7 * 864e5).sort((a, b) => a.at - b.at), W = want.splice(0); for (let i = 0, j = 0; i < W.length || j < R.length;) { for (let k = 0; k < 8 && i < W.length; k++) want.push(W[i++]); if (j < R.length) want.push(R[j++]); } }
+  let rbuf = [], rn = 0, rng = 0;
   const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = hotStop, err = 0;
-  const flush = async () => { if (buf.length) { await append(OUT, '最安', H, buf); buf = []; } };
+  const flush = async () => { if (buf.length) { await append(OUT, '最安', H, buf); buf = []; } if (rbuf.length) { await append(OUT, '反応', RXH, rbuf); rbuf = []; } };
   for (const w of want) {
-    if (hotStop) break; const k = N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE === 'yes' ? 13 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
+    if (hotStop) break; const k = w.id ? '#' + w.id : N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE === 'yes' ? 13 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
+    if (w.id) {   // 反応の読み直し。読めない時は前の数字のまま
+      if (rng >= 10) continue; let s2 = 0, b2 = ''; try { const x = await fetch(`https://www.buyma.com/item/${w.id}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s2 = x.status; b2 = s2 === 200 ? await x.text() : ''; } catch { }
+      if (s2 === 403 || s2 === 429) { stopWhy = `BUYMAが${s2}を返したので止めた`; break; } const z = reaction(b2); if (z) { const row = [w.id, z.view, z.wish, num((rx.get(w.id) || [])[3]) || 0, Date.now()]; rbuf.push(row); putRx(row); rn++; rng = 0; } else rng++; await sleep(2500); continue;
+    }
     let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
     if (r === 200 || r === 404) { err = 0; const m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404' }; const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst()]; buf.push(row); put(row); n++; }
     else if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; }
     if (buf.length >= 50) await flush(); await sleep(2500);
   }
-  await flush();
+  await flush(); useRx(); say(`反応の読み直し ${rn}件・反応がある出品（ほしいもの ${cur.filter(c => c.wish > 0).length}件・閲覧3以上 ${cur.filter(c => c.view >= 3).length}件）${rng >= 10 ? ' 続けて読めなかったので、この回は途中でやめた' : ''}`);
 
   // 点数 → 上から上限まで → 今の出品と比べる
   let waitCur = 0, waitCand = 0, late = 0; const cands = [], drop = {};

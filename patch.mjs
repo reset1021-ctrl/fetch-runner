@@ -2,6 +2,7 @@
 // ファイルの形：{"sheet":"<表のID>","edits":[{"range":"'タブ名'!H34","values":[[33000]]}, ...]}
 // 書く前の値を「書き換えの記録」タブに残す（元に戻せるように）。
 import { google } from 'googleapis';
+import { ensureTab } from './sheets.mjs';
 const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
 export async function patch(fileId, say) {
   // 中身はスプレッドシートのA1に置いたJSON（ドライブのAPIはこの仕組みでは使えないため）
@@ -14,6 +15,7 @@ export async function patch(fileId, say) {
     const v = JSON.stringify((await sheets.spreadsheets.values.get({ spreadsheetId: id, range: c.range })).data.values || []);
     if (!v.includes(c.contains)) throw new Error('場所の確認が合わない: ' + c.range);
   }
+  for (const x of spec.tabs || []) await ensureTab(id, x.title, x.header);   // 無いタブは見出し付きで作る
   for (const e of spec.edits) {
     const before = (await sheets.spreadsheets.values.get({ spreadsheetId: id, range: e.range })).data.values || [];
     await sheets.spreadsheets.values.update({ spreadsheetId: id, range: e.range, valueInputOption: e.raw ? 'RAW' : 'USER_ENTERED', requestBody: { values: e.values } });

@@ -108,3 +108,8 @@ export function hotMatch(words, keys) {
   for (const w of words) { if (set.has(w)) hit.add(w); if (w.length < 8) continue; let a = 0, b = ks.length; while (a < b) { const m = (a + b) >> 1; if (ks[m] < w) a = m + 1; else b = m; } for (; a < ks.length && ks[a].startsWith(w); a++) hit.add(ks[a]); }
   return hit;
 }
+// 公開の商品ページから、閲覧とお気に入り（ほしいもの）の数を読む。両方読めた時だけ返す
+export function reaction(html) {
+  const t = String(html).replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), a = t.match(/アクセス\s*[:：]\s*([\d,]+)/), b = t.match(/お気に入りアイテム登録\s*[:：]\s*([\d,]+)\s*人/);
+  return a && b ? { view: num(a[1]), wish: num(b[1]) } : null;
+}
