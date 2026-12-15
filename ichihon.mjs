@@ -19,12 +19,15 @@ async function read(id, range, must = true) {
   for (let t = 0; ; t++) try { return (await api.spreadsheets.values.get({ spreadsheetId: id, range })).data.values || []; }
   catch (e) { const c = e && (e.code || e.status); if (t < 4 && (c === 429 || c >= 500)) { await sleep(15000 * (t + 1)); continue; } if (!must) return []; throw new Error(`表を読めない（${range.split('!')[0]}・${c || ''}）`); }
 }
+// 結果の記録は増え続けるので、4,000行ずつ読む。同じ回の中では1度だけ読む
+let hookMemo = null;
+async function readHook(must) { if (hookMemo) return hookMemo; const all = []; for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`, i > 2 ? false : must); all.push(...x); if (x.length < 3900) break; } return hookMemo = all; }
 const base = u => String(u || '').split(/[?#]/)[0].replace(/\/$/, '').toLowerCase(), handle = u => (String(u || '').match(/\/products\/([^?#/]+)/) || [])[1];
 const ALIAS = { 'G&B': 'G_and_B', 'BRUNA ROSSO': 'BRUNA_ROSSO', 'le Noir': 'le_Noir', 'Le Noir': 'le_Noir' };
 
 // 送った物がBUYMAで本当に反映されたかを、件数だけ出す（受け付け＝反映ではないため）
 async function check() {
-  const hook = await read(API_LOG, "'webhook'!A2:G"), sent = (await read(OUT, "'送信記録'!A2:I")).filter(r => /^20/.test(String(r[6]))), n = {}, bump = k => { n[k] = (n[k] || 0) + 1; };
+  const hook = await readHook(true), sent = (await read(OUT, "'送信記録'!A2:I")).filter(r => /^20/.test(String(r[6]))), n = {}, bump = k => { n[k] = (n[k] || 0) + 1; };
   for (const r of sent) { const at = num(r[8]) - 60000, hit = hook.filter(h => Date.parse(h[0]) > at && ((r[2] && String(h[4] || '').replace(/\.0$/, '') === String(r[2])) || (r[3] && h[3] === r[3]) || (r[7] && h[2] === r[7]))).pop();
     const price = hit && Number((String(hit[6]).match(/"price":(\d+)/) || [])[1]); bump(r[1] + '：' + (!hit ? '結果待ち' : /"errors"/.test(hit[6] || '') && !hit[5] ? '失敗 ' + ((String(hit[6]).match(/\["([^"]{1,60})"/) || [])[1] || '') : hit[5] + (r[1] === '変更' ? (price === num(r[5]) ? '・値段も一致' : '・値段が違う') : ''))); }
   say('送った物の結果 ' + JSON.stringify(n));
@@ -77,7 +80,7 @@ async function main() {
   let cur = (await read(OUT, "'今の出品'!A2:M")).filter(r => r[0]).map(r => ({ id: r[0], ref: r[1], sku: r[2] || '', brand: r[3], name: r[4], shop: ALIAS[r[5]] || r[5] || '', url: r[6], now: num(r[7]), old: num(r[8]), view: num(r[9]) || 0, wish: num(r[10]) || 0, cart: num(r[11]) || 0 }));
   if (cur.length < 1000) throw new Error('今の出品が読めていない疑いのため止める');
   // 結果の表が読めない間は、計画は控えの一覧で出す。本番（yes）は結果を確かめられないので始めない
-  const hook = API_LOG ? await read(API_LOG, "'webhook'!A2:G", LIVE === 'yes') : []; if (!hook.length) { say('BUYMAからの結果の表が読めない（計画だけ続ける）'); if (LIVE === 'yes') throw new Error('結果の表が読めないので本番を始めない'); }
+  const hook = API_LOG ? await readHook(LIVE === 'yes') : []; if (!hook.length) { say('BUYMAからの結果の表が読めない（計画だけ続ける）'); if (LIVE === 'yes') throw new Error('結果の表が読めないので本番を始めない'); }
   const rec = reconcile(cur, hook); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
   say(`BUYMAからの結果を反映：増えた ${rec.add}・減った ${rec.del}・値段が変わった ${rec.upd} → 今の出品 ${cur.length}件`);
   // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
@@ -109,7 +112,7 @@ async function main() {
   want.sort((a, b) => b.p - a.p); const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = '', err = 0;
   const flush = async () => { if (buf.length) { await append(OUT, '最安', H, buf); buf = []; } };
   for (const w of want) {
-    const k = N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
+    const k = N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE === 'yes' ? 13 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
     let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
     if (r === 200 || r === 404) { err = 0; const m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404' }; const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst()]; buf.push(row); put(row); n++; }

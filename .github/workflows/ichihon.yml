@@ -10,7 +10,7 @@ on:
     inputs:
       minutes:
         description: '1回の持ち時間（分）'
-        default: '45'
+        default: '54'
       live:
         description: 'no＝計画だけ／test＝1件ずつ試す／yes＝本番'
         default: 'no'
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 58
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,7 +43,7 @@ jobs:
           POOL_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
-          MAX_MIN: ${{ inputs.minutes || '45' }}
+          MAX_MIN: ${{ inputs.minutes || '54' }}
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
           LIVE: ${{ inputs.live || 'yes' }}
       - if: steps.go.outputs.more == 'true'
