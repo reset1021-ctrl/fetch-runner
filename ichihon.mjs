@@ -17,7 +17,7 @@ const log = []; const say = s => { console.log(s); log.push(s); };
 // 読めない時は黙って空にせず止める（空の表で「全部停止」になるのを防ぐ）
 async function read(id, range, must = true) {
   for (let t = 0; ; t++) try { return (await api.spreadsheets.values.get({ spreadsheetId: id, range })).data.values || []; }
-  catch (e) { const c = e && (e.code || e.status); if (t < 4 && (c === 429 || c >= 500)) { await sleep(15000 * (t + 1)); continue; } if (!must) return []; throw new Error(`表を読めない（${range.split('!')[0]}・${c || ''}）`); }
+  catch (e) { const c = e && (e.code || e.status); if (t < 4 && (c === 429 || c >= 500)) { await sleep(15000 * (t + 1)); continue; } if (!must && c === 400) return []; throw new Error(`表を読めない（${range.split('!')[0]}・${c || ''}）`); }
 }
 // 結果の記録は増え続けるので、4,000行ずつ読む。同じ回の中では1度だけ読む
 let hookMemo = null;
