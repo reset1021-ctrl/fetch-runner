@@ -6,7 +6,9 @@ export const SEND_QUEUE_SHEET = 'Untitled';
 export const N = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const fee = price => price < 10000 ? 55 : price < 20000 ? 110 : price < 100000 ? 165 : 220;
 // 後ろの3つはBUYMAで非承認になった品番（12/16 画面で確かめた18件のうち品番がある物。コンバースはブランドごと除外）
-export const EXCLUDE_SKUS = new Set(['DRW00814AW00781100-3', '11523018091809-3', '21MMOW201B110687G359', 'SGD08619AMF0036', 'KCL077YMW103TAVIT'].map(N));
+export const EXCLUDE_SKUS = new Set(['DRW00814AW00781100-3', '11523018091809-3', '21MMOW201B110687G359', 'SGD08619AMF0036', 'KCL077YMW103TAVIT', 'OMAA038S23JER0070110'].map(N));
+// 画像の住所か名前がFARFETCHの形（8桁_8桁_大きさ）の物は新しく出さない（12/16 商品142110549 を停止。FARFETCHは画像の引用禁止）
+export const farfetchImage = u => /farfetch/i.test(u) || /\/\d{8}_\d{7,8}_\d{3,4}\.\w+/.test(String(u));
 export const FORBIDDEN_SHOPS = new Set(['World_Class_Fashion', 'THE_WEBSTER', 'THE WEBSTER', 'The_Double_F', 'MICHELE_FRANZESE']);
 // 画像の決まりを確かめ終わるまで「新規だけ」止める店。出品中の物は残し、値段・在庫の見直しは続ける（12/16 06:30 陽貴さん「はい、A」）。確かめて大丈夫だった店はここから外す
 export const NEW_HOLD_SHOPS = new Set(['italist', 'ANTONIOLI', 'G_and_B', 'BIFFI', 'Feuille_Shop', 'BRUNA_ROSSO', 'SIEBENTASCHEN', 'SVRN', 'colognese', 'END', 'JULIAN', 'Le_Lunetier_Milano', 'SLAMJAM', 'WISE_BOUTIQUE', 'le_Noir', 'nugnes1920', 'SNS']);
