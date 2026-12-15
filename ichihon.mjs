@@ -96,7 +96,7 @@ async function main() {
   const hook = API_LOG ? await readHook(LIVE === 'yes') : []; if (!hook.length) { say('BUYMAからの結果の表が読めない（計画だけ続ける）'); if (LIVE === 'yes') throw new Error('結果の表が読めないので本番を始めない'); }
   const rec = reconcile(cur, hook); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
   // 停止を送って受け付けられたのに、BUYMAからの結果がまだ届いていない出品は、この回では触らない（値段の変更で公開に戻すのを防ぐ。12/16 7:45）
-  { const stopped = new Set((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '停止' && /^20[01]$/.test(String(r[6])) && Date.now() - Number(r[8]) < 6 * 36e5).map(r => String(r[2]))), n0 = cur.length; cur = cur.filter(c => !stopped.has(String(c.id))); if (cur.length < n0) say(`停止の結果待ちで触らない出品 ${n0 - cur.length}件`); }
+  { const lastSend = new Map(); for (const r of await read(OUT, "'送信記録'!A2:I", false)) if (r[2] && /^20[01]$/.test(String(r[6]))) lastSend.set(String(r[2]), r[1]); const n0 = cur.length; cur = cur.filter(c => lastSend.get(String(c.id)) !== '停止' || rec.bad.has(c.ref)); if (cur.length < n0) say(`最後に停止を送ったので触らない出品 ${n0 - cur.length}件`); }
   say(`BUYMAからの結果を反映：増えた ${rec.add}・減った ${rec.del}・値段が変わった ${rec.upd} → 今の出品 ${cur.length}件`);
   // 反応（閲覧・ほしいもの）：公開の商品ページから読み直した新しい数字を使う（12/15 22:18 陽貴さん「進めて」）
   const RXH = ['商品ID', '閲覧', 'ほしいもの', 'カート', '時刻(ms)'], rx = new Map(), putRx = x => { const o = rx.get(String(x[0])); if (x[0] && num(x[4]) && (!o || num(o[4]) <= num(x[4]))) rx.set(String(x[0]), x); };
