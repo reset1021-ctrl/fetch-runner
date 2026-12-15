@@ -8,7 +8,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS } from './send-queue.mjs';
 import { reconcile, sendPlan } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, score, plan } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, score, plan, profitOf } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -110,18 +110,19 @@ async function main() {
   await flush();
 
   // 点数 → 上から上限まで → 今の出品と比べる
-  let waitCur = 0, waitCand = 0; const cands = [], drop = {};
+  let waitCur = 0, waitCand = 0, late = 0; const cands = [], drop = {};
   for (const c of cur) if (!c.state) {
     const m = minOf.get(N(c.sku)); if (!m) { c.state = 'hold'; c.why = '他店の最安の確認待ち'; waitCur++; continue; }
     const j = judge(c.cost, m, set); if (j.no && j.no.startsWith('利益が大きすぎ')) { c.state = 'hold'; c.why = j.no; continue; }
-    Object.assign(c, j, { cnt: m.cnt }); if (j.no) { c.state = 'stop'; c.why = j.no; } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c); }
+    Object.assign(c, j, { cnt: m.cnt }); if (j.no) {   // 最安は取れない。今の値段で利益が出ているなら危なくはないので、枠がいっぱいになるまでは今の値段で残す（並びは一番下）。今の値段でも利益が無ければ停止
+      const np = c.now ? profitOf(c.now, c.cost) : 0; if (np > set.min) { c.state = 'ok'; c.price = c.now; c.profit = np; c.score = -5 + (c.cart ? 2 : 0) + (c.wish ? 1 : 0); c.why = '最安が取れない（枠がいっぱいになったら入れ替え）'; late++; } else { c.state = 'stop'; c.why = '今の値段で赤字か利益1,000円以下'; } } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c); }
   }
   for (const [k, x] of best) { const m = minOf.get(k); if (!m) { waitCand++; continue; } const j = judge(x.cost, m, set); if (j.no) { drop[j.no] = (drop[j.no] || 0) + 1; continue; } cands.push({ ...x, ...j, cnt: m.cnt, min: m.min, score: score(j.profit, j.price, m.cnt) }); }
   const P = plan(cur, cands, cap - wait);
   const row = (kind, c, i) => [kind, i, c.id || '', c.shop, c.sku, c.brand, c.name, c.score ?? '', c.now ?? '', kind === '停止' || kind === 'そのまま' ? '' : c.price, c.cost ?? '', c.profit ?? '', c.cnt ?? '', c.view ?? '', c.wish ?? '', c.why || '', c.url || ''];
   const rows = [...P.change.map((c, i) => row('変更', c, i + 1)), ...P.add.map((c, i) => row('新規', c, i + 1)), ...P.stop.map((c, i) => row('停止', c, i + 1)), ...P.hold.map((c, i) => row('そのまま', c, i + 1))];
   await replaceAll(OUT, '計画', ['区分', '順', '商品ID', '仕入れ先', '品番', 'ブランド', '商品名', '点数', '今の値段', '新しい値段', '原価', '利益', '他店の数', '閲覧', 'ほしいもの', '理由', '仕入れ先URL'], rows);
-  const sum = [['時刻', jst()], ['今の出品', cur.length], ['変更', P.change.length], ['　うち値下げ', P.change.filter(c => c.price < c.now).length], ['新規', P.add.length], ['停止', P.stop.length], ['値段そのまま', P.same.length], ['判断できず そのまま', P.hold.length], ['終わった後の出品数', P.top.length + P.hold.length], ['候補の最安確認待ち', waitCand], ['今の出品の最安確認待ち', waitCur], ['この回に確かめた件数', n]];
+  const sum = [['時刻', jst()], ['今の出品', cur.length], ['変更', P.change.length], ['　うち値下げ', P.change.filter(c => c.price < c.now).length], ['新規', P.add.length], ['停止', P.stop.length], ['値段そのまま', P.same.length], ['　うち最安が取れず入れ替え待ち', late], ['判断できず そのまま', P.hold.length], ['終わった後の出品数', P.top.length + P.hold.length], ['候補の最安確認待ち', waitCand], ['今の出品の最安確認待ち', waitCur], ['この回に確かめた件数', n]];
   await replaceAll(OUT, '要約', ['項目', '値'], [...sum, ...Object.entries(P.why), ...Object.entries(drop).map(([k, v]) => ['候補を見送り：' + k, v])]);
   say(`最安の確認 ${n}件（応答 ${JSON.stringify(st)}）${stopWhy}`); say('計画 ' + sum.map(x => x.join('＝')).join('・')); say('内訳 ' + JSON.stringify(P.why) + ' 見送り ' + JSON.stringify(drop));
   let halt = ''; if (LIVE) { const z = await sendPlan({ P, cap: cap - wait, mode: LIVE, read, append, OUT, RAW, say, left, jst }); halt = z && z.halt || ''; }
