@@ -113,3 +113,9 @@ export function reaction(html) {
   const t = String(html).replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), a = t.match(/アクセス\s*[:：]\s*([\d,]+)/), b = t.match(/お気に入りアイテム登録\s*[:：]\s*([\d,]+)\s*人/);
   return a && b ? { view: num(a[1]), wish: num(b[1]) } : null;
 }
+// 1円＝○外貨 の表から、使うレート（円）を出す。おかしな値なら使わない
+export function fxNext(q) {
+  const range = { USD: [90, 260], EUR: [100, 300], GBP: [120, 350], CAD: [60, 200] }, o = {};
+  for (const k of Object.keys(range)) { const v = 1 / Number(q[k]); if (!(v >= range[k][0] && v <= range[k][1])) return null; o[k] = Math.round(v * 1.0363 * 10) / 10; }
+  o.ANTONIOLI = Math.round(o.EUR * 1.1 * 10) / 10; return o;
+}

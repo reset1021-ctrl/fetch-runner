@@ -8,7 +8,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS } from './send-queue.mjs';
 import { reconcile, sendPlan } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -44,6 +44,13 @@ async function main() {
     else if (k === '関税率（カテゴリ別）') for (const x of String(v).matchAll(/"r":\s*([\d.]+),\s*"k":\s*"([^"]+)"/g)) rates[x[2]] = Math.max(rates[x[2]] || 0, +x[1]);
     else if (k === '禁止ブランド') for (const b of String(v || '').split(/[、,\n]/)) if (b.trim()) banned.push(b.trim().toUpperCase());
   }
+  // 為替：毎日の実際のレート×1.0363（UECの計算と同じ。ANTONIOLI はユーロの1.10倍）。今使っている値から2%以上ずれた時だけ入れ替える（11/18 陽貴さん「はい」の決まり。係が12/02に止まってから手つかずだった）
+  try {
+    const FH = ['時刻', 'USD', 'EUR', 'GBP', 'CAD', 'ANTONIOLI', '時刻(ms)'], K = ['USD', 'EUR', 'GBP', 'CAD', 'ANTONIOLI'], old = (await read(OUT, "'為替'!A2:G", false)).filter(x => num(x[6])).sort((a, b) => num(b[6]) - num(a[6]))[0]; if (old) K.forEach((k, i) => { if (num(old[i + 1])) fx[k] = num(old[i + 1]); });
+    const q = (JSON.parse(await (await fetch('https://open.er-api.com/v6/latest/JPY', { signal: AbortSignal.timeout(30000) })).text()) || {}).rates || {}, now = fxNext(q); if (!now) throw new Error('レートが取れない');
+    const off = K.filter(k => !fx[k] || Math.abs(now[k] / fx[k] - 1) >= 0.02); if (off.length) { off.forEach(k => { fx[k] = now[k]; }); if (off.includes('EUR')) fx.ANTONIOLI = now.ANTONIOLI; await append(OUT, '為替', FH, [[jst(), ...K.map(k => fx[k]), Date.now()]]); }
+    say(`為替 ドル${fx.USD}・ユーロ${fx.EUR}・ポンド${fx.GBP}・カナダドル${fx.CAD}（今日の値 ${K.slice(0, 4).map(k => now[k]).join('・')}）${off.length ? '入れ替えた：' + off.join('・') : 'ずれは2%未満'}`);
+  } catch (e) { say('為替は前の値のまま：' + String(e && e.message || e).slice(0, 80)); }
   const cfg = JSON.parse(fs.readFileSync('shops.json', 'utf8')), names = [...Object.keys(cfg.shopify), 'THEBS', 'LN-CC'].filter(s => shops[s] && !FORBIDDEN_SHOPS.has(s));
   const brandId = new Map((await read(OUT, "'ブランド'!A2:B")).map(r => [r[0], Number(r[1])]));
   const tabs = new Set((await api.spreadsheets.get({ spreadsheetId: POOL, fields: 'sheets.properties.title' })).data.sheets.map(s => s.properties.title));
@@ -89,6 +96,7 @@ async function main() {
   // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
   for (const [ref, b] of rec.bad) if (Date.now() - b.at < 7 * 864e5 && !/ブランド/.test(b.why)) for (const [k, x] of best) if (`${x.shop}-${k}` === ref) { best.delete(k); bump('前に送って失敗'); }
   const sent = new Map((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6]))) wait++; best.delete(k); }
+  const noCost = {}, bump2 = k => { noCost[k] = (noCost[k] || 0) + 1; };
   for (const c of cur) {
     const info = shopInfo[c.shop]; if (!info) { c.state = 'stop'; c.why = '仕入れ先をプログラムで読めない'; continue; }   /* 12/15 19:22 陽貴さん「はい」：本番を始める時に停止（削除ではない） */
     const it = byUrl.get(c.shop + '|' + base(c.url)) || byShopSku.get(c.shop + '|' + N(c.sku)), d = cfg.shopify[c.shop] ? info.detail.get(handle(c.url)) : null;
@@ -97,10 +105,11 @@ async function main() {
     if (!it && !d) { if (info.complete && handle(c.url)) { c.state = 'stop'; c.why = '仕入れ先から消えた'; } else { c.state = 'hold'; c.why = '仕入れ先の今の値段が取れない'; } continue; }
     const k = classify((it && it.name || '') + ' ' + (d && d.name || c.name || ''), c.url, d && d.type || it && it.type || '', c.shop);
     const price = it && it.price !== null ? it.price : d && d.price; c.cost = price ? costOf(c.shop, shops[c.shop], price, (it && it.cur) || (d && d.cur), k.duty, fx, rates) : null;
-    if (c.cost === null) c.cost = c.old; if (!c.cost) { c.state = 'hold'; c.why = '原価が分からない'; continue; }
+    if (c.cost === null) c.cost = c.old; if (!c.cost) { const cu = (it && it.cur) || (d && d.cur) || ''; c.state = 'hold'; c.why = '原価が分からない'; bump2(`${c.shop}：${!price ? '値段なし' : !cu ? '通貨なし' : cu !== 'JPY' && !fx[cu] ? cu + 'の為替なし' : '関税か送料'}`); continue; }
     if (!N(c.sku) && it) c.sku = it.sku; if (!N(c.sku)) { c.state = 'hold'; c.why = '品番が分からない'; }
   }
 
+  if (Object.keys(noCost).length) say('原価が分からない理由 ' + JSON.stringify(noCost));
   // 1つの店の出品がまとめて「消えた」になる時は、店の表の形が変わった疑い。止めずにそのまま残す（12/15 SNSの53件が全部これになった）
   for (const sh of names) { const xs = cur.filter(c => c.shop === sh), g = xs.filter(c => c.why === '仕入れ先から消えた'); if (g.length >= 5 && g.length > xs.length * 0.3) for (const c of g) { c.state = 'hold'; c.why = '店の表とまとめて合わない（確かめが要る）'; } }
 
