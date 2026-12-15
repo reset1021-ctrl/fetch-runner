@@ -31,3 +31,8 @@ jobs:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           FORCE: '1'
           CHECK_ID: '35468606'
+      - name: 毎日の数字（AIなし）
+        if: always()
+        run: node hibi.mjs
+        env:
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'

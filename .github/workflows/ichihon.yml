@@ -60,6 +60,12 @@ jobs:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           GH_TOKEN: ${{ github.token }}
           EVERY_MIN: '10'
+      - name: 毎日の数字（AIなし）
+        if: always()
+        continue-on-error: true
+        run: node hibi.mjs
+        env:
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
       - if: steps.go.outputs.more == 'true'
         run: gh workflow run ichihon.yml -R "$GITHUB_REPOSITORY" --ref main -f live="$LIVE"
         env:

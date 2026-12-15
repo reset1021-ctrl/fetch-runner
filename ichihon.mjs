@@ -14,6 +14,7 @@ const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () =>
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
 const sleep = ms => new Promise(r => setTimeout(r, ms)), jst = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
 const log = []; const say = s => { console.log(s); log.push(s); };
+process.on('exit', () => { try { fs.writeFileSync('kai.txt', log.join('\n')); } catch { } });   // 「毎日の数字」(hibi.mjs)が読む、この回の記録
 // 読めない時は黙って空にせず止める（空の表で「全部停止」になるのを防ぐ）
 async function read(id, range, must = true) {
   for (let t = 0; ; t++) try { return (await api.spreadsheets.values.get({ spreadsheetId: id, range })).data.values || []; }
@@ -196,4 +197,4 @@ async function main() {
   let halt = ''; if (LIVE) { const z = await sendPlan({ fresh, P, cap: cap - wait, mode: LIVE, read, append, OUT, RAW, say, left, jst }); halt = z && z.halt || ''; await flush(); say(`出す直前の見直し ${rs.seen}件（変わらず ${rs.same}・値段を直した ${rs.moved}・利益が出ないので送らない ${rs.drop}・読めず送らない ${rs.ng}）`); }
   const more = !['test', 'probe'].includes(LIVE) && !halt && waitCand + waitCur > 0 && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
 }
-main().then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n')).catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
+main().then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n')).catch(e => { say('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
