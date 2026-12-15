@@ -26,7 +26,7 @@ async function main() {
   const beat = (await read(ORD, "'最後に動いた時刻'!A2:C"))[0] || [], old = await read(ORD, "'毎日の数字'!A2:K");
   if (fs.existsSync('kai.txt')) { const x = parseRun(fs.readFileSync('kai.txt', 'utf8').split('\n')), id = String(process.env.GITHUB_RUN_ID || '');
     runs = [[now, id, x.end, x.cur, x.add, x.stop, x.chg, x.ng, x.size, x.red, x.cold, x.d3, x.h30, x.hold, `${beat[0] || '記録なし'}・BUYMAにある注文 ${beat[1] ?? '不明'}件`], ...runs.filter(r => r[1] !== id)].slice(0, 300); await replaceAll(ORD, '回の数字', KH, runs); }
-  const log = await read(process.env.OUT, "'送信記録'!A2:G"), ord = await read(ORD, "'注文'!A2:C"), cur = (runs.find(r => r[3] !== '' && r[3] !== undefined) || [])[3] ?? '';
+  const log = await read(process.env.OUT, "'送信記録'!A2:G"), ord = await read(ORD, "'注文'!A2:C"), cur = (runs.find(r => r[3] !== '' && r[3] !== undefined) || (await read(process.env.OUT, "'要約'!A2:D")).filter(r => r[0] === '今の出品').map(r => [0, 0, 0, r[1]])[0] || [])[3] ?? '';   // 回の記録がまだ無い間は、前の回の計画の数を使う
   // 前の日は、日をまたいだ回の分があるので一緒に数え直す。出品数はその日の最後の値を残す
   const keep = (old.find(r => r[0] === y) || [])[2] ?? '', rows = [day(d, log, ord, runs, cur, now), ...(log.some(r => String(r[0]).startsWith(y)) ? [day(y, log, ord, runs, keep, now)] : old.filter(r => r[0] === y)), ...old.filter(r => r[0] !== d && r[0] !== y)].slice(0, 400);
   await replaceAll(ORD, '毎日の数字', DH, rows); console.log('毎日の数字 ' + DH.map((h, i) => `${h}＝${rows[0][i]}`).join('・'));
