@@ -1,5 +1,5 @@
 name: ichihon
-# BUYMA 一本プログラム（12/15）。この版は計画を出すだけで、BUYMAへは何も送らない。
+# BUYMA 一本プログラム（12/15）。live が no の間は計画を出すだけで、BUYMAへは何も送らない。
 # 他店の最安の確認待ちが残っている間だけ、終わるたびに次の回を呼ぶ。全部済んだら止まる。
 on:
   workflow_dispatch:
@@ -7,6 +7,9 @@ on:
       minutes:
         description: '1回の持ち時間（分）'
         default: '45'
+      live:
+        description: 'no＝計画だけ／test＝1件ずつ試す／yes＝本番'
+        default: 'no'
 permissions:
   contents: read
   id-token: write
@@ -37,7 +40,10 @@ jobs:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
           MAX_MIN: ${{ inputs.minutes }}
+          API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
+          LIVE: ${{ inputs.live }}
       - if: steps.go.outputs.more == 'true'
-        run: gh workflow run ichihon.yml -R "$GITHUB_REPOSITORY" --ref main
+        run: gh workflow run ichihon.yml -R "$GITHUB_REPOSITORY" --ref main -f live="$LIVE"
         env:
           GH_TOKEN: ${{ github.token }}
+          LIVE: ${{ inputs.live }}

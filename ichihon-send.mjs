@@ -1,0 +1,38 @@
+// BUYMA 一本プログラムの「送る」部分（2026-12-15）。LIVE が yes か test の時だけ呼ばれる。
+// 順番（陽貴さんに説明済み 12/15 19:21）：①危ない出品・仕入れ先を読めない出品の停止 → ②値段の変更 → ③空いた枠に新規 → ④枠がいっぱいなら1件止めて1件出す
+// 停止は control:'suspend' だけを使う。'delete'（戻せない）は使わない。停止が通らなければ停止は送らずに終わる。
+import { N, buildProduct } from './ichihon-logic.mjs';
+const API = 'https://personal-shopper-api.buyma.com/api/v1/products.json', sleep = ms => new Promise(r => setTimeout(r, ms));
+export const RH = ['時刻', '区分', '商品ID', '管理番号', '品番', '値段', '応答', '受付番号・理由', '時刻(ms)'];
+// BUYMAからの結果（webhookの記録）を今の出品に反映する。rows=[時刻,種類,受付番号,管理番号,商品ID,状態,生データ]
+export function reconcile(cur, rows) {
+  const last = new Map(), bad = new Map(), byId = new Map(cur.map(c => [String(c.id), c])); let add = 0, del = 0, upd = 0;
+  for (const r of rows) { if (r[4] && r[5]) { last.set(String(r[4]).replace(/\.0$/, ''), r); if (r[3]) bad.delete(r[3]); } else if (r[3] && /"errors"/.test(r[6] || '')) bad.set(r[3], { at: Date.parse(r[0]) || 0, why: (String(r[6]).match(/\["([^"]{1,80})"/) || [])[1] || 'エラー' }); }
+  for (const [id, r] of last) {
+    const c = byId.get(id); if (r[5] === 'in_review') continue;
+    if (r[5] !== 'public') { if (c) { byId.delete(id); del++; } continue; }
+    const g = re => (String(r[6] || '').match(re) || [])[1] || '', price = Number(g(/"price":(\d+)/)) || null;
+    if (c) { if (price && price !== c.now) { c.now = price; upd++; } if (r[3]) c.ref = r[3]; }
+    else { byId.set(id, { id, ref: r[3] || '', sku: g(/"style_numbers":\[\{"number":"([^"]+)"/), brand: '', name: g(/"name":"([^"]*)"/), shop: g(/"buying_shop_name":"([^"]*)"/), url: g(/"shop_urls":\[\{[^}]*"url":"([^"]+)"/), now: price, old: null, view: 0, wish: 0, cart: 0 }); add++; }
+  }
+  return { cur: [...byId.values()], bad, add, del, upd };
+}
+export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left, jst }) {
+  const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) return say('送信：合言葉が無い');
+  const token = async () => { const r = await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); const j = JSON.parse(await r.text()); if (j.halt) throw new Error('停止中の札が立っている'); if (!j.token) throw new Error('鍵をもらえない'); return j.token; };
+  let tk = await token(), halt = '', rows = []; const st = {}, t = mode === 'test';
+  const flush = async () => { if (rows.length) { await append(OUT, '送信記録', RH, rows); rows = []; } };
+  async function post(kind, c, product) {
+    let code = 0, msg = ''; for (let i = 0; i < 2; i++) { try { const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Buyma-Personal-Shopper-Api-Access-Token': tk }, body: JSON.stringify({ product }), signal: AbortSignal.timeout(60000) }); code = r.status; const x = await r.text(); msg = x.slice(0, 300); if (code === 201) try { msg = JSON.parse(x).request_uid || ''; } catch { } } catch { code = 0; msg = '届かなかった'; } if (code === 401 && !i) { tk = await token(); continue; } break; }
+    st[kind + code] = (st[kind + code] || 0) + 1; rows.push([jst(), kind, c.id || '', product.reference_number || c.ref || '', c.sku || '', product.price || '', code, msg, Date.now()]);
+    if ([401, 403, 429].includes(code)) halt = `BUYMAが${code}を返したので止めた`; if (rows.length >= 20) await flush(); await sleep(1000); return code === 201 || code === 200;
+  }
+  const stop = c => post('停止', c, { id: Number(c.id), control: 'suspend' }), go = () => !halt && left() > 3 * 60000;
+  const danger = P.stop.filter(c => c.why !== '上位に入らない'), weak = P.stop.filter(c => c.why === '上位に入らない');
+  let n = P.change.length + P.same.length + P.hold.length + P.stop.length, ng = 0, stopOk = true;
+  for (const c of t ? danger.slice(0, 1) : danger) { if (!go()) break; if (await stop(c)) { n--; ng = 0; } else if (++ng >= 3 || t) { stopOk = false; break; } }
+  if (!stopOk) say('送信：「停止」が通らない。削除は使わず、停止だけ取りやめた');
+  ng = 0; for (const c of t ? P.change.slice(0, 1) : P.change) { if (!go()) break; if (await post('変更', c, { id: Number(c.id), control: 'publish', price: c.price })) ng = 0; else if (++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } }
+  ng = 0; let w = 0; for (const c of t ? P.add.slice(0, 1) : P.add) { if (!go()) break; if (n >= cap) { if (!stopOk || w >= weak.length) break; if (!(await stop(weak[w++]))) { stopOk = false; break; } n--; } if (await post('新規', c, buildProduct(c).product)) { n++; ng = 0; } else if (++ng >= 10) { say('送信：新規が続けて通らないので取りやめた'); break; } }
+  await flush(); say(`送信の結果 ${JSON.stringify(st)} ${halt}`); return { halt };
+}

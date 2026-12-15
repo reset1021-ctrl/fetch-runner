@@ -1,14 +1,15 @@
 // BUYMA 一本プログラム（2026-12-15 陽貴さん「一本のプログラムにする」「仕入れ先が全部出て、点数をつけて、上から5000件。今の出品と照らして 変更・新規・停止 の3つに分ける」）
 // 流れ：仕入れ先の全商品 → 原価 → BUYMAの他店最安 → 点数 → 上から5,000件 → 今の出品と比べて3つに分ける
-// この版は計画を出すだけ。BUYMAへ出品・変更・停止は一切送らない（送る部分は、件数を見て陽貴さんが「はい」と言ってから足す）。
+// LIVE が空か no の間は計画を出すだけで、BUYMAへは何も送らない。test＝停止・変更・新規を1件ずつ、yes＝本番（どちらも陽貴さんの「はい」の後だけ）。
 // 決まり：BUYMAは1件2.5秒あける／403・429はすぐ止める（迂回しない）。公開される記録には件数だけを出す。
 import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS } from './send-queue.mjs';
+import { reconcile, sendPlan } from './ichihon-send.mjs';
 import { N, num, classify, costOf, judge, score, plan } from './ichihon-logic.mjs';
-const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER } = process.env;
+const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
 const sleep = ms => new Promise(r => setTimeout(r, ms)), jst = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
@@ -64,10 +65,15 @@ async function main() {
   if (best.size < 500) throw new Error('候補が少なすぎる。仕入れ先の表が壊れている疑いのため、計画を書かずに止める');
 
   // 今の出品：仕入れ先の今の値段・在庫を当てる
-  const cur = (await read(OUT, "'今の出品'!A2:M")).filter(r => r[0]).map(r => ({ id: r[0], ref: r[1], sku: r[2] || '', brand: r[3], name: r[4], shop: ALIAS[r[5]] || r[5] || '', url: r[6], now: num(r[7]), old: num(r[8]), view: num(r[9]) || 0, wish: num(r[10]) || 0, cart: num(r[11]) || 0 }));
+  let cur = (await read(OUT, "'今の出品'!A2:M")).filter(r => r[0]).map(r => ({ id: r[0], ref: r[1], sku: r[2] || '', brand: r[3], name: r[4], shop: ALIAS[r[5]] || r[5] || '', url: r[6], now: num(r[7]), old: num(r[8]), view: num(r[9]) || 0, wish: num(r[10]) || 0, cart: num(r[11]) || 0 }));
   if (cur.length < 1000) throw new Error('今の出品が読めていない疑いのため止める');
+  const rec = reconcile(cur, await read(API_LOG, "'webhook'!A2:G")); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
+  say(`BUYMAからの結果を反映：増えた ${rec.add}・減った ${rec.del}・値段が変わった ${rec.upd} → 今の出品 ${cur.length}件`);
+  // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
+  for (const [ref, b] of rec.bad) if (Date.now() - b.at < 7 * 864e5 && !/ブランド/.test(b.why)) for (const [k, x] of best) if (`${x.shop}-${k}` === ref) { best.delete(k); bump('前に送って失敗'); }
+  const sent = new Map((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6]))) wait++; best.delete(k); }
   for (const c of cur) {
-    const info = shopInfo[c.shop]; if (!info) { c.state = 'hold'; c.why = '仕入れ先をプログラムで読めない'; continue; }
+    const info = shopInfo[c.shop]; if (!info) { c.state = 'stop'; c.why = '仕入れ先をプログラムで読めない'; continue; }   /* 12/15 19:22 陽貴さん「はい」：本番を始める時に停止（削除ではない） */
     const it = byUrl.get(c.shop + '|' + base(c.url)) || byShopSku.get(c.shop + '|' + N(c.sku)), d = cfg.shopify[c.shop] ? info.detail.get(handle(c.url)) : null;
     const stock = (d && d.stock) || (it && it.stock) || '';
     if (stock === 'なし') { c.state = 'stop'; c.why = '仕入れ先で在庫なし'; continue; }
@@ -92,7 +98,7 @@ async function main() {
   want.sort((a, b) => b.p - a.p); const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = '', err = 0;
   const flush = async () => { if (buf.length) { await append(OUT, '最安', H, buf); buf = []; } };
   for (const w of want) {
-    const k = N(w.sku); if (asked.has(k)) continue; if (left() < 6 * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
+    const k = N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
     let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
     if (r === 200 || r === 404) { err = 0; const m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404' }; const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst()]; buf.push(row); put(row); n++; }
@@ -109,13 +115,14 @@ async function main() {
     Object.assign(c, j, { cnt: m.cnt }); if (j.no) { c.state = 'stop'; c.why = j.no; } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c); }
   }
   for (const [k, x] of best) { const m = minOf.get(k); if (!m) { waitCand++; continue; } const j = judge(x.cost, m, set); if (j.no) { drop[j.no] = (drop[j.no] || 0) + 1; continue; } cands.push({ ...x, ...j, cnt: m.cnt, min: m.min, score: score(j.profit, j.price, m.cnt) }); }
-  const P = plan(cur, cands, cap);
+  const P = plan(cur, cands, cap - wait);
   const row = (kind, c, i) => [kind, i, c.id || '', c.shop, c.sku, c.brand, c.name, c.score ?? '', c.now ?? '', kind === '停止' || kind === 'そのまま' ? '' : c.price, c.cost ?? '', c.profit ?? '', c.cnt ?? '', c.view ?? '', c.wish ?? '', c.why || '', c.url || ''];
   const rows = [...P.change.map((c, i) => row('変更', c, i + 1)), ...P.add.map((c, i) => row('新規', c, i + 1)), ...P.stop.map((c, i) => row('停止', c, i + 1)), ...P.hold.map((c, i) => row('そのまま', c, i + 1))];
   await replaceAll(OUT, '計画', ['区分', '順', '商品ID', '仕入れ先', '品番', 'ブランド', '商品名', '点数', '今の値段', '新しい値段', '原価', '利益', '他店の数', '閲覧', 'ほしいもの', '理由', '仕入れ先URL'], rows);
   const sum = [['時刻', jst()], ['今の出品', cur.length], ['変更', P.change.length], ['　うち値下げ', P.change.filter(c => c.price < c.now).length], ['新規', P.add.length], ['停止', P.stop.length], ['値段そのまま', P.same.length], ['判断できず そのまま', P.hold.length], ['終わった後の出品数', P.top.length + P.hold.length], ['候補の最安確認待ち', waitCand], ['今の出品の最安確認待ち', waitCur], ['この回に確かめた件数', n]];
   await replaceAll(OUT, '要約', ['項目', '値'], [...sum, ...Object.entries(P.why), ...Object.entries(drop).map(([k, v]) => ['候補を見送り：' + k, v])]);
   say(`最安の確認 ${n}件（応答 ${JSON.stringify(st)}）${stopWhy}`); say('計画 ' + sum.map(x => x.join('＝')).join('・')); say('内訳 ' + JSON.stringify(P.why) + ' 見送り ' + JSON.stringify(drop));
-  const more = waitCand + waitCur > 0 && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
+  let halt = ''; if (LIVE) { const z = await sendPlan({ P, cap: cap - wait, mode: LIVE, read, append, OUT, RAW, say, left, jst }); halt = z && z.halt || ''; }
+  const more = LIVE !== 'test' && !halt && waitCand + waitCur > 0 && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
 }
 main().then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n')).catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
