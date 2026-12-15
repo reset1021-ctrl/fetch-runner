@@ -107,6 +107,9 @@ async function main() {
   if (best.size < 500) throw new Error('候補が少なすぎる。仕入れ先の表が壊れている疑いのため、計画を書かずに止める');
   // 候補の一覧だけを表に書いて終わる（kouho.yml から手で起動した時だけ。BUYMAへは何も送らない。12/16 カタログとの照合用）
   if (process.env.KOUHO) { await replaceAll(OUT, '候補品番', ['品番(正規化)', '品番', '仕入れ先', 'ブランド番号', '色番号', '種類番号', '原価'], [...best].map(([k, x]) => [k, x.sku, x.shop, x.brandId, x.col[1], x.cat, x.cost])); return say(`候補の一覧を書いた ${best.size}件`); }
+  // カタログにある候補（品番・ブランド・色が一致した物）。ここでは他店の値段を確かめて件数を出すだけで、新規には入れない（12/16）
+  const catKey = new Set((await read(OUT, "'カタログ一致'!A2:A", false)).map(r => r[0])), catBest = new Map([...best].filter(([k]) => catKey.has(k)));
+  if (process.env.TOROKU) { const Z = (await import('node:zlib')).inflateRawSync(Buffer.from(fs.readFileSync('catalog-match.txt', 'utf8').trim(), 'base64')), L = await read(OUT, "'候補品番'!A2:A"), hit = L.filter((r, i) => (Z[i >> 3] >> (i & 7)) & 1).map(r => [r[0]]); if (L.length !== num(process.env.TOROKU)) return say(`候補の一覧の行数が違う（${L.length}）ので書かない`); await replaceAll(OUT, 'カタログ一致', ['品番(正規化)'], hit); return say(`カタログ一致を書いた ${hit.length}件`); }
   if (process.env.TAMESHI) return tameshi(best.get(N(process.env.TAMESHI)), set);
   { let z = 0; for (const [k, v] of best) if (NEW_HOLD_SHOPS.has(v.shop) || !IMAGE_OK_SHOPS.has(v.shop)) { best.delete(k); z++; } if (z) say(`画像の確かめ待ちで新規を止めている店 ${names.filter(s => NEW_HOLD_SHOPS.has(s) || !IMAGE_OK_SHOPS.has(s)).length}店・候補 ${z}件（出品中の物はそのまま続ける）`); }
 
@@ -170,6 +173,7 @@ async function main() {
   const want = []; const day = 864e5, stale = (k, d) => { const m = minOf.get(k); return !m || Date.now() - m.at > d * day; };
   for (const c of cur) if (!c.state && stale(N(c.sku), 1)) want.push({ sku: c.sku, brand: c.brand, p: 1e9 + c.cart * 100 + c.wish * 10 + c.view });
   for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
+  let catWait = 0; for (const [k, x] of catBest) if (!haveK.has(k) && !best.has(k) && stale(k, 5)) { catWait++; want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) }); }
   want.sort((a, b) => b.p - a.p);
   // 候補3件につき今の出品1件の割合で混ぜる。今の出品だけを先に見ると、その間ずっと新規が0件になるため（12/15 20:14〜21:16に3回続けて起きた）
   { const A = want.filter(w => w.p < 1e9), B = want.filter(w => w.p >= 1e9); want.length = 0; for (let i = 0, j = 0; i < A.length || j < B.length;) { for (let k = 0; k < 3 && i < A.length; k++) want.push(A[i++]); if (j < B.length) want.push(B[j++]); } }
@@ -201,6 +205,10 @@ async function main() {
       const np = c.now ? profitOf(c.now, c.cost) : 0; if (np > set.min) { c.state = 'ok'; c.price = c.now; c.profit = np; c.score = -5 + (c.cart ? 2 : 0) + (c.wish ? 1 : 0); c.why = '最安が取れない（枠がいっぱいになったら入れ替え）'; late++; } else { c.state = 'stop'; c.why = '今の値段で赤字か利益1,000円以下'; } } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c) + (hot.has(N(c.sku)) ? 3 : 0) + coldPenalty(c.pub, rx.get(String(c.id))); }
   }
   for (const [k, x] of best) { const m = minOf.get(k); if (!m) { waitCand++; continue; } const j = judge(x.cost, m, set, multOf(x.sku)); if (j.no) { drop[j.no] = (drop[j.no] || 0) + 1; continue; } cands.push({ ...x, ...j, cnt: m.cnt, min: m.min, score: score(j.profit, j.price, m.cnt) + (hot.has(k) ? 3 : 0) }); }
+  if (catBest.size) {   // カタログ候補の結果（出品はしない）
+    const R = [], cn = {}; for (const [k, x] of catBest) { if (haveK.has(k)) { cn['もう出品中'] = (cn['もう出品中'] || 0) + 1; continue; } const m = minOf.get(k); if (!m) { cn['確認待ち'] = (cn['確認待ち'] || 0) + 1; continue; } const j = judge(x.cost, m, set, 1.2), w = j.no || (m.min ? '最安で利益あり' : '他店なし'); cn[w] = (cn[w] || 0) + 1; if (!j.no) R.push([k, x.sku, x.shop, x.brand, x.label, x.col[0], j.price, x.cost, j.profit, m.cnt, m.min || '', w, x.sizes.join('/'), x.url, jst(m.at)]); }
+    catWait = cn['確認待ち'] || 0; await replaceAll(OUT, 'カタログ候補', ['品番(正規化)', '品番', '仕入れ先', 'ブランド', '種類', '色', '値段', '原価', '利益', '他店の数', '他店最安', '区分', 'サイズ', '仕入れ先URL', '確かめた時刻'], R); say('カタログ候補 ' + JSON.stringify(cn));
+  }
   const P = plan(cur, cands, cap - wait);
   { const un = P.stop.filter(c => c.why === '上位に入らない' && !rx.has(String(c.id))); if (un.length) { P.stop = P.stop.filter(c => !un.includes(c)); P.same.push(...un.map(c => ({ ...c, price: c.now }))); } say(`反応をまだ読んでいないので入れ替えで止めない出品 ${un.length}件・反応を読んだ出品 ${cur.filter(c => rx.has(String(c.id))).length}件`); }
   { const z = P.same.filter(c => c.fix); P.change.push(...z); P.same = P.same.filter(c => !c.fix); for (const c of P.change) c.red = !!(c.cost && c.now && profitOf(c.now, c.cost) <= set.min); say(`サイズごとの在庫の直し ${P.change.filter(c => c.fix).length}件（在庫なしにするサイズ ${P.change.reduce((a, c) => a + (c.fix ? c.fix.off : 0), 0)}・買付可に戻すサイズ ${P.change.reduce((a, c) => a + (c.fix ? c.fix.on : 0), 0)}）・今の値段だと赤字か利益1,000円以下 ${P.change.filter(c => c.red).length}件・14日で反応0の減点 ${cur.filter(c => coldPenalty(c.pub, rx.get(String(c.id)))).length}件`); }
@@ -218,6 +226,6 @@ async function main() {
     const q = s === 200 ? buymaSearch(b, c.sku, c.brand) : { min: '', cnt: 0, shop: '応答404' }, row = [k, c.sku, q.min, q.cnt, q.shop, Date.now(), jst()]; buf.push(row); put(row);
     const j = judge(c.cost, minOf.get(k), set, kind === '新規' || !c.pub ? multOf(c.sku) : 1.2); if (j.no) { rs.drop++; return false; } if (j.price === c.price) rs.same++; else { rs.moved++; c.price = j.price; c.profit = j.profit; } return kind === '新規' || c.price !== c.now || !!c.fix; };
   let halt = ''; if (LIVE) { const z = await sendPlan({ fresh, P, cap: cap - wait, mode: LIVE, read, append, OUT, RAW, say, left, jst }); halt = z && z.halt || ''; await flush(); say(`出す直前の見直し ${rs.seen}件（変わらず ${rs.same}・値段を直した ${rs.moved}・利益が出ないので送らない ${rs.drop}・読めず送らない ${rs.ng}）`); }
-  const more = !['test', 'probe'].includes(LIVE) && !halt && waitCand + waitCur > 0 && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
+  const more = !['test', 'probe'].includes(LIVE) && !halt && waitCand + waitCur + catWait > 0 && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
 }
 main().then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n')).catch(e => { say('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });

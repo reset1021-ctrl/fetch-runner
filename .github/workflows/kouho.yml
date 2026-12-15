@@ -9,6 +9,9 @@ on:
       imgs:
         description: 'カタログ画像の住所（空白区切り）'
         default: ''
+      toroku:
+        description: 'カタログ一致を表に書く（候補の一覧の行数を入れる）'
+        default: ''
       mode:
         description: 'plan＝計画だけ／yes＝1件送る'
         default: 'plan'
@@ -31,7 +34,8 @@ jobs:
           service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
       - run: node --max-old-space-size=6000 ichihon.mjs
         env:
-          KOUHO: ${{ inputs.tameshi == '' && '1' || '' }}
+          KOUHO: ${{ inputs.tameshi == '' && inputs.toroku == '' && '1' || '' }}
+          TOROKU: ${{ inputs.toroku }}
           TAMESHI: ${{ inputs.tameshi }}
           IMGS: ${{ inputs.imgs }}
           MODE: ${{ inputs.mode }}
