@@ -8,7 +8,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS } from './send-queue.mjs';
 import { reconcile, sendPlan } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, score, plan, profitOf } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -105,17 +105,29 @@ async function main() {
   const H = ['品番(正規化)', '品番', '他店最安', '件数', '最安の店', '時刻(ms)', '時刻(JST)'], minOf = new Map();
   const put = r => { const at = num(r[5]); if (!r[0] || !at || Date.now() - at > 5 * 864e5 || /応答(?!404)/.test(r[4] || '')) return; const o = minOf.get(r[0]); if (!o || o.at < at) minOf.set(r[0], { min: num(r[2]) || 0, cnt: num(r[3]) || 0, at }); };
   (await read(LEDGER, "'最安_結果'!A2:F", false)).forEach(put); (await read(OUT, "'最安'!A2:F", false)).forEach(put);
+  // 売れ筋からの逆引き（12/15 21:59 陽貴さん「BUYMA売れ筋から逆引きは？」。11/19に決めた「人気順の上位240位に同じ品番があるか」の物差し）
+  // カテゴリごとの人気順の上位3ページを1日1回読み、商品名に入っている品番をうちの品番と突き合わせる。当たった物は先に最安を確かめ、点数に3点足す。ここで失敗しても本体は止めない
+  let hot = new Set(), hotStop = '';
+  try {
+    const ids = [...new Set(CAT.flatMap(c => [c[1], c[2]]).filter(Boolean))], got = new Map(); for (const x of await read(OUT, "'人気'!A2:D", false)) { const k = x[0] + '_' + x[1]; if (!got.has(k) || num(got.get(k)[2]) < num(x[2])) got.set(k, x); }
+    const todo = [1, 2, 3].flatMap(g => ids.map(i => [i, g])).filter(([i, g]) => { const o = got.get(i + '_' + g); return !o || Date.now() - num(o[2]) > 864e5; }).slice(0, 110), add = []; let bad = 0;
+    for (const [i, g] of todo) { if (left() < 30 * 60000 || bad >= 5) break; let st = 0, b = ''; try { const x = await fetch(`https://www.buyma.com/r/-C${i}${g > 1 ? '_' + g : ''}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); st = x.status; b = st === 200 ? await x.text() : ''; } catch { }
+      if (st === 403 || st === 429) { hotStop = `BUYMAが${st}を返したので止めた`; break; } if (st !== 200) bad++; else { bad = 0; const row = [i, g, Date.now(), hotWords(b).join(' ').slice(0, 45000)]; add.push(row); got.set(i + '_' + g, row); } await sleep(2500); }
+    if (add.length) await append(OUT, '人気', ['カテゴリ', 'ページ', '時刻(ms)', '品番らしい文字'], add);
+    const words = new Set([...got.values()].filter(x => Date.now() - num(x[2]) < 3 * 864e5).flatMap(x => String(x[3] || '').split(' ').filter(Boolean))); hot = hotMatch(words, [...best.keys(), ...cur.map(c => N(c.sku))]);
+    say(`売れ筋の逆引き：今回読んだ ${add.length}ページ・品番らしい文字 ${words.size}個 → うちの候補に当たり ${[...best.keys()].filter(k => hot.has(k)).length}件・今の出品に当たり ${cur.filter(c => hot.has(N(c.sku))).length}件 ${hotStop}`);
+  } catch (e) { say('売れ筋の逆引きは読めなかった（本体は続ける）：' + String(e && e.message || e).slice(0, 80)); }
   const likes = {}; for (const c of cur) { const b = N(c.brand).slice(0, 6); likes[b] = (likes[b] || 0) + c.view + c.wish * 10 + c.cart * 20; }
   const want = []; const day = 864e5, stale = (k, d) => { const m = minOf.get(k); return !m || Date.now() - m.at > d * day; };
   for (const c of cur) if (!c.state && stale(N(c.sku), 1)) want.push({ sku: c.sku, brand: c.brand, p: 1e9 + c.cart * 100 + c.wish * 10 + c.view });
-  for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
+  for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
   want.sort((a, b) => b.p - a.p);
   // 候補3件につき今の出品1件の割合で混ぜる。今の出品だけを先に見ると、その間ずっと新規が0件になるため（12/15 20:14〜21:16に3回続けて起きた）
   { const A = want.filter(w => w.p < 1e9), B = want.filter(w => w.p >= 1e9); want.length = 0; for (let i = 0, j = 0; i < A.length || j < B.length;) { for (let k = 0; k < 3 && i < A.length; k++) want.push(A[i++]); if (j < B.length) want.push(B[j++]); } }
-  const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = '', err = 0;
+  const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = hotStop, err = 0;
   const flush = async () => { if (buf.length) { await append(OUT, '最安', H, buf); buf = []; } };
   for (const w of want) {
-    const k = N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE === 'yes' ? 13 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
+    if (hotStop) break; const k = N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE === 'yes' ? 13 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
     let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
     if (r === 200 || r === 404) { err = 0; const m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404' }; const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst()]; buf.push(row); put(row); n++; }
@@ -130,9 +142,9 @@ async function main() {
     const m = minOf.get(N(c.sku)); if (!m) { c.state = 'hold'; c.why = '他店の最安の確認待ち'; waitCur++; continue; }
     const j = judge(c.cost, m, set); if (j.no && j.no.startsWith('利益が大きすぎ')) { c.state = 'hold'; c.why = j.no; continue; }
     Object.assign(c, j, { cnt: m.cnt }); if (j.no) {   // 最安は取れない。今の値段で利益が出ているなら危なくはないので、枠がいっぱいになるまでは今の値段で残す（並びは一番下）。今の値段でも利益が無ければ停止
-      const np = c.now ? profitOf(c.now, c.cost) : 0; if (np > set.min) { c.state = 'ok'; c.price = c.now; c.profit = np; c.score = -5 + (c.cart ? 2 : 0) + (c.wish ? 1 : 0); c.why = '最安が取れない（枠がいっぱいになったら入れ替え）'; late++; } else { c.state = 'stop'; c.why = '今の値段で赤字か利益1,000円以下'; } } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c); }
+      const np = c.now ? profitOf(c.now, c.cost) : 0; if (np > set.min) { c.state = 'ok'; c.price = c.now; c.profit = np; c.score = -5 + (c.cart ? 2 : 0) + (c.wish ? 1 : 0); c.why = '最安が取れない（枠がいっぱいになったら入れ替え）'; late++; } else { c.state = 'stop'; c.why = '今の値段で赤字か利益1,000円以下'; } } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c) + (hot.has(N(c.sku)) ? 3 : 0); }
   }
-  for (const [k, x] of best) { const m = minOf.get(k); if (!m) { waitCand++; continue; } const j = judge(x.cost, m, set); if (j.no) { drop[j.no] = (drop[j.no] || 0) + 1; continue; } cands.push({ ...x, ...j, cnt: m.cnt, min: m.min, score: score(j.profit, j.price, m.cnt) }); }
+  for (const [k, x] of best) { const m = minOf.get(k); if (!m) { waitCand++; continue; } const j = judge(x.cost, m, set); if (j.no) { drop[j.no] = (drop[j.no] || 0) + 1; continue; } cands.push({ ...x, ...j, cnt: m.cnt, min: m.min, score: score(j.profit, j.price, m.cnt) + (hot.has(k) ? 3 : 0) }); }
   const P = plan(cur, cands, cap - wait);
   const row = (kind, c, i) => [kind, i, c.id || '', c.shop, c.sku, c.brand, c.name, c.score ?? '', c.now ?? '', kind === '停止' || kind === 'そのまま' ? '' : c.price, c.cost ?? '', c.profit ?? '', c.cnt ?? '', c.view ?? '', c.wish ?? '', c.why || '', c.url || ''];
   const rows = [...P.change.map((c, i) => row('変更', c, i + 1)), ...P.add.map((c, i) => row('新規', c, i + 1)), ...P.stop.map((c, i) => row('停止', c, i + 1)), ...P.hold.map((c, i) => row('そのまま', c, i + 1))];

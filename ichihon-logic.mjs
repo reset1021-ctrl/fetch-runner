@@ -94,3 +94,17 @@ export function buildProduct(c) {
     style_numbers: [{ number: String(c.sku).slice(0, 40) }], shop_urls: [{ label: c.shop, url: c.url }], images: c.images.slice(0, 4).map((u, j) => ({ path: u, position: j + 1 })),
     shipping_methods: [1049905, 1049906, 1049907, 1049908].map(x => ({ shipping_method_id: x })), options: opts, variants: vars } };
 }
+
+// 人気順のページの商品名から、品番らしい文字（数字を含む6文字以上。隣り合う2語をつないだ物も）を拾う
+export function hotWords(html) {
+  const out = new Set(); for (const m of String(html).matchAll(/class="product_img[^"]*"[^>]*?syo_name="([^"]*)"/g)) {
+    const w = m[1].normalize('NFKC').replace(/&[a-z]+;/g, ' ').split(/[^A-Za-z0-9-]+/).map(N).filter(Boolean);
+    for (let i = 0; i < w.length; i++) for (const t of [w[i], w[i + 1] ? w[i] + w[i + 1] : '']) if (t.length >= 6 && t.length <= 24 && (t.match(/\d/g) || []).length >= 3) out.add(t);
+  } return [...out];
+}
+// 品番がぴったり同じか、8文字以上で頭が同じ（うちの品番は後ろに色の番号が付くことがある）物
+export function hotMatch(words, keys) {
+  const ks = [...new Set(keys)].filter(k => k.length >= 6).sort(), set = new Set(ks), hit = new Set();
+  for (const w of words) { if (set.has(w)) hit.add(w); if (w.length < 8) continue; let a = 0, b = ks.length; while (a < b) { const m = (a + b) >> 1; if (ks[m] < w) a = m + 1; else b = m; } for (; a < ks.length && ks[a].startsWith(w); a++) hit.add(ks[a]); }
+  return hit;
+}
