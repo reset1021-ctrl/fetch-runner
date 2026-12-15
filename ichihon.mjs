@@ -9,7 +9,7 @@ import { buymaSearch } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS } from './send-queue.mjs';
 import { reconcile, sendPlan } from './ichihon-send.mjs';
 import { N, num, classify, costOf, judge, score, plan } from './ichihon-logic.mjs';
-const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test'].includes(process.env.LIVE) ? process.env.LIVE : '';
+const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
 const sleep = ms => new Promise(r => setTimeout(r, ms)), jst = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
@@ -125,6 +125,6 @@ async function main() {
   await replaceAll(OUT, '要約', ['項目', '値'], [...sum, ...Object.entries(P.why), ...Object.entries(drop).map(([k, v]) => ['候補を見送り：' + k, v])]);
   say(`最安の確認 ${n}件（応答 ${JSON.stringify(st)}）${stopWhy}`); say('計画 ' + sum.map(x => x.join('＝')).join('・')); say('内訳 ' + JSON.stringify(P.why) + ' 見送り ' + JSON.stringify(drop));
   let halt = ''; if (LIVE) { const z = await sendPlan({ P, cap: cap - wait, mode: LIVE, read, append, OUT, RAW, say, left, jst }); halt = z && z.halt || ''; }
-  const more = LIVE !== 'test' && !halt && waitCand + waitCur > 0 && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
+  const more = !['test', 'probe'].includes(LIVE) && !halt && waitCand + waitCur > 0 && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
 }
 main().then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n')).catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
