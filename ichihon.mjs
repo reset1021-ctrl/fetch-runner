@@ -21,6 +21,7 @@ async function read(id, range, must = true) {
 }
 // 結果の記録は増え続けるので、4,000行ずつ読む。同じ回の中では1度だけ読む
 let hookMemo = null;
+const ORD = '1et6MQyCe41WwstAKl7kPaHuiarUKOMEYNUGxii701VQ';   // 見回り係が読む小さい注文一覧
 async function readHook(must) { if (hookMemo) return hookMemo; const all = []; for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`, i > 2 ? false : must); all.push(...x); if (x.length < 3900) break; } return hookMemo = all; }
 const base = u => String(u || '').split(/[?#]/)[0].replace(/\/$/, '').toLowerCase(), handle = u => (String(u || '').match(/\/products\/([^?#/]+)/) || [])[1];
 const ALIAS = { 'G&B': 'G_and_B', 'BRUNA ROSSO': 'BRUNA_ROSSO', 'le Noir': 'le_Noir', 'Le Noir': 'le_Noir' };
@@ -116,7 +117,7 @@ async function main() {
     const had = new Set((await read(OUT, "'注文'!A2:C", false)).map(r => r[1] + '|' + r[2])), P1 = new Map((await read(OUT, "'計画'!A2:Q", false)).filter(r => r[2]).map(r => [String(r[2]), r])), by = new Map(cur.map(c => [String(c.id), c]));
     const rows = orders.filter(o => !had.has(o.id + '|' + o.status)).map(o => { const c = by.get(o.pid) || {}, p = P1.get(o.pid) || [], cost = c.cost || num(p[10]) || null;
       return [jst(Date.parse(o.at)), o.id, o.status, o.pid, c.shop || p[3] || '', c.sku || p[4] || '', o.name, o.opt, o.price, o.n, o.coupon || '', cost || '', cost && o.price ? (profitOf(o.price, cost)) * o.n : '', o.ordered, o.due, c.url || p[16] || '']; });
-    if (rows.length) await append(OUT, '注文', OH, rows); say(`注文：これまで ${orders.length}件・今回あたらしく書いた ${rows.length}件`);
+    if (rows.length) await append(OUT, '注文', OH, rows); if (rows.length) await append(ORD, '注文', OH, rows).catch(e => say('注文の小さい表へ書けない：' + String(e && e.message || e).slice(0, 80))); say(`注文：これまで ${orders.length}件・今回あたらしく書いた ${rows.length}件`);
   }
   if (Object.keys(noCost).length) say('原価が分からない理由 ' + JSON.stringify(noCost));
   // 1つの店の出品がまとめて「消えた」になる時は、店の表の形が変わった疑い。止めずにそのまま残す（12/15 SNSの53件が全部これになった）
