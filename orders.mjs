@@ -4,6 +4,7 @@
 import { google } from 'googleapis';
 import { append, replaceAll } from './sheets.mjs';
 import { profitOf, hoursAgo } from './ichihon-logic.mjs';
+import { isOrder } from './ichihon-send.mjs';
 import fs from 'node:fs';
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
 const OUT = '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU', ORD = '1et6MQyCe41WwstAKl7kPaHuiarUKOMEYNUGxii701VQ', RAW = process.env.RAW_SHEET_ID, EVERY = Number(process.env.EVERY_MIN || 10);
@@ -34,6 +35,15 @@ async function main() {
   const rows0 = await read(ORD, "'注文'!A2:S"), had = new Set(rows0.map(r => r[1] + '|' + r[2])), add = [];
   const bad = async (id, why) => { const last = rows0.filter(r => r[1] === id).pop(); const h = last ? hoursAgo(last[0]) : null; if (h === null || h > 6) add.push([jst(), id, '異常', '', '', '', why]); };
   if (st !== 200) await bad('注文の確認', `BUYMAの受注APIが応答 ${st}。注文が見えていない`);
+  // 見張り（12/16 6:54 陽貴さん「見えている件数と画面の件数が合わない時に知らせる」）：注文の一覧と、別の道（BUYMAが注文のたびに送ってくる窓口の記録）・画面で見た取引（SCREEN_IDS）を突き合わせる。一覧に無い取引は1回だけ「異常」で書き、窓口にしか無い注文はそこから拾う
+  const seenIds = new Set(list.map(o => String(o.id))); let via = 0, miss = [];
+  const HOOK = '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM', last = new Map(); try { const n0 = ((await api.spreadsheets.values.get({ spreadsheetId: HOOK, range: "'webhook'!A:A" })).data.values || []).length;
+    for (let i = 2; i <= n0; i += 4000) for (const r of await read(HOOK, `'webhook'!A${i}:G${i + 3999}`)) { if (!isOrder(r)) continue; let o; try { o = JSON.parse(r[6]); o = o.order || o; } catch { continue; } if (o.id) last.set(String(o.id), o); } via = last.size; } catch (e) { say('窓口の記録は読めなかった'); }
+  for (const [id, o] of last) if (!seenIds.has(id)) { seenIds.add(id); list.push(o); miss.push(id); }
+  // 画面（ログインが要るのでプログラムからは読めない）で人かAIが見た取引。新しく見た物はここに足す
+  const scr = String(process.env.SCREEN_IDS || '35468606').split(',').filter(Boolean), lost = scr.filter(id => !seenIds.has(id));
+  say(`注文の突き合わせ：一覧 ${seenIds.size - miss.length}件・窓口の記録 ${via}件（一覧に無い ${miss.length}件）・画面で見た取引 ${scr.length}件のうち見えない ${lost.length}件`);
+  for (const id of [...miss, ...lost]) if (!rows0.some(r => r[1] === id && r[2] === '異常')) add.push([jst(), id, '異常', '', '', '', miss.includes(id) ? '注文の一覧に出ていない（窓口の記録から拾った）' : '画面にはあるのに、プログラムからは見えない']);
   const P = pick(list, had); if (P.length) {
     const cur = new Map((await read(OUT, "'今の出品'!A2:M")).map(r => [String(r[0]), r])), pl = new Map((await read(OUT, "'計画'!A2:Q")).filter(r => r[2]).map(r => [String(r[2]), r])), shops = JSON.parse(fs.readFileSync('shops.json', 'utf8')).shopify;
     for (const o of P) { const c = cur.get(o.pid) || [], p = pl.get(o.pid) || [], url = p[16] || c[6] || '', shop = p[3] || c[5] || '', cost = num(p[10]) || num(c[8]), h = (url.match(/\/products\/([^?#/]+)/) || [])[1]; let v = ['', '', o.fresh ? '店を見られない：手で確かめる' : ''];
@@ -53,6 +63,8 @@ async function main() {
   } catch { say('取得の鎖の見張りは、この回は見られなかった'); }
   const old = (await read(RAW, "'状態'!A2:G")).map(r => [r[0], hoursAgo(r[6])]).filter(x => x[1] === null || x[1] > 30).map(x => x[0]); if (old.length) await bad('店の表', '30時間より古い店：' + old.join('・'));
   if (add.length) await append(ORD, '注文', OH, add); await replaceAll(OUT, '動作', ['注文の確認の時刻', '時刻(ms)', 'BUYMAにある注文の数'], [[jst(), Date.now(), list.length]]); await replaceAll(ORD, '最後に動いた時刻', ['注文の確認の時刻', 'BUYMAにある注文の数', '聞き方と結果'], [[jst(), list.length, tried.join(' ／ ')]]);
+  // 作業進捗の「見張り」の赤い枠が読む1枚目の表：1日以内の新しい注文と異常。商品名と取引IDだけで、お客様の情報は書かない
+  { const clean = x => String(x || '').replace(/[",\n]/g, ' '), R = [...rows0, ...add].filter(r => { const h = hoursAgo(r[0]); return h !== null && h < 24; }); await replaceAll(ORD, 'シート1', ['ENTO注文の見張り'], [[`更新 ${jst()}`], [`件数 一覧${seenIds.size - miss.length}・窓口${via}・画面で見た取引${scr.length}・見えない${lost.length}`], ...R.filter(r => r[2] === '異常').slice(-10).map(r => [`異常 ${r[0]} ${clean(r[1])}：${clean(r[6])}`]), ...R.filter(r => r[2] === '受注' || r[2] === '仮受注').slice(-10).map(r => [`注文 ${r[0]} 取引ID ${clean(r[1])}：${clean(r[6])}（${r[2]}・${clean(r[18])}）`])]); }
   say(`注文一覧に足した行 ${add.length}件（うち新しい注文 ${P.filter(o => o.fresh).length}件・異常 ${add.filter(r => r[2] === '異常').length}件）`);
 }
 if (process.argv[1] && process.argv[1].endsWith('orders.mjs')) main().catch(e => { say('注文の確認でエラー：' + String(e && e.message || e).slice(0, 120)); process.exit(1); });
