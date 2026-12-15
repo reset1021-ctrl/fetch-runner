@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
-import { FORBIDDEN_SHOPS, blockReason } from './send-queue.mjs';
+import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, blockReason } from './send-queue.mjs';
 import { reconcile, sendPlan, ordersOf } from './ichihon-send.mjs';
 import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeKind, multOf, hoursAgo, coldPenalty } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
@@ -86,6 +86,7 @@ async function main() {
   say('候補から外した理由 ' + JSON.stringify(why));
   { const old = names.filter(s => cfg.shopify[s]).map(s => [s, hoursAgo((rawState[s] || [])[6])]).filter(x => x[1] === null || x[1] > 30); if (old.length) say('【注意】店の表が30時間より古い：' + old.map(x => `${x[0]} ${x[1] === null ? '不明' : Math.round(x[1]) + '時間'}`).join('・')); }
   if (best.size < 500) throw new Error('候補が少なすぎる。仕入れ先の表が壊れている疑いのため、計画を書かずに止める');
+  { let z = 0; for (const [k, v] of best) if (NEW_HOLD_SHOPS.has(v.shop)) { best.delete(k); z++; } if (z) say(`画像の確かめ待ちで新規を止めている店 ${names.filter(s => NEW_HOLD_SHOPS.has(s)).length}店・候補 ${z}件（出品中の物はそのまま続ける）`); }
 
   // 今の出品：仕入れ先の今の値段・在庫を当てる
   let cur = (await read(OUT, "'今の出品'!A2:M")).filter(r => r[0]).map(r => ({ id: r[0], ref: r[1], sku: r[2] || '', brand: r[3], name: r[4], shop: ALIAS[r[5]] || r[5] || '', url: r[6], now: num(r[7]), old: num(r[8]), view: num(r[9]) || 0, wish: num(r[10]) || 0, cart: num(r[11]) || 0, pub: r[12] || '' }));
