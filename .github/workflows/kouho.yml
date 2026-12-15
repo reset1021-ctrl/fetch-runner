@@ -1,0 +1,31 @@
+name: kouho
+# 新規の候補の品番を表に書く（12/16 カタログとの照合用）。BUYMAへは送らない。AIなし。手で起動する
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: node --max-old-space-size=6000 ichihon.mjs
+        env:
+          KOUHO: '1'
+          LIVE: 'no'
+          MAX_MIN: '15'
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
+          MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
+          POOL_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'

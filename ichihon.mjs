@@ -87,6 +87,8 @@ async function main() {
   say('候補から外した理由 ' + JSON.stringify(why));
   { const old = names.filter(s => cfg.shopify[s]).map(s => [s, hoursAgo((rawState[s] || [])[6])]).filter(x => x[1] === null || x[1] > 30); if (old.length) say('【注意】店の表が30時間より古い：' + old.map(x => `${x[0]} ${x[1] === null ? '不明' : Math.round(x[1]) + '時間'}`).join('・')); }
   if (best.size < 500) throw new Error('候補が少なすぎる。仕入れ先の表が壊れている疑いのため、計画を書かずに止める');
+  // 候補の一覧だけを表に書いて終わる（kouho.yml から手で起動した時だけ。BUYMAへは何も送らない。12/16 カタログとの照合用）
+  if (process.env.KOUHO) { await replaceAll(OUT, '候補品番', ['品番(正規化)', '品番', '仕入れ先', 'ブランド番号', '色番号', '種類番号', '原価'], [...best].map(([k, x]) => [k, x.sku, x.shop, x.brandId, x.col[1], x.cat, x.cost])); return say(`候補の一覧を書いた ${best.size}件`); }
   { let z = 0; for (const [k, v] of best) if (NEW_HOLD_SHOPS.has(v.shop) || !IMAGE_OK_SHOPS.has(v.shop)) { best.delete(k); z++; } if (z) say(`画像の確かめ待ちで新規を止めている店 ${names.filter(s => NEW_HOLD_SHOPS.has(s) || !IMAGE_OK_SHOPS.has(s)).length}店・候補 ${z}件（出品中の物はそのまま続ける）`); }
 
   // 今の出品：仕入れ先の今の値段・在庫を当てる
