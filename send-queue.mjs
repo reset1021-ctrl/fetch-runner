@@ -11,7 +11,9 @@ export const EXCLUDE_SKUS = new Set(['DRW00814AW00781100-3', '11523018091809-3',
 export const farfetchImage = u => /farfetch/i.test(u) || /\/\d{8}_\d{7,8}_\d{3,4}\.\w+/.test(String(u));
 export const FORBIDDEN_SHOPS = new Set(['World_Class_Fashion', 'THE_WEBSTER', 'THE WEBSTER', 'The_Double_F', 'MICHELE_FRANZESE']);
 // 画像の決まりを確かめ終わるまで「新規だけ」止める店。出品中の物は残し、値段・在庫の見直しは続ける（12/16 06:30 陽貴さん「はい、A」）。確かめて大丈夫だった店はここから外す
-export const NEW_HOLD_SHOPS = new Set(['italist', 'ANTONIOLI', 'G_and_B', 'BIFFI', 'Feuille_Shop', 'BRUNA_ROSSO', 'SIEBENTASCHEN', 'SVRN', 'colognese', 'END', 'JULIAN', 'Le_Lunetier_Milano', 'SLAMJAM', 'WISE_BOUTIQUE', 'le_Noir', 'nugnes1920', 'SNS']);
+// 画像を使ってよい証拠を確かめた店だけをここに書く。ここに無い店は、止める一覧に書き忘れても新規を出さない（12/16 陽貴さん「分類が終わるまで、不明の店の商品は出さない」）。今は0店
+export const IMAGE_OK_SHOPS = new Set([]);
+export const NEW_HOLD_SHOPS = new Set(['italist', 'ANTONIOLI', 'G_and_B', 'BIFFI', 'Feuille_Shop', 'BRUNA_ROSSO', 'SIEBENTASCHEN', 'SVRN', 'colognese', 'END', 'JULIAN', 'Le_Lunetier_Milano', 'SLAMJAM', 'WISE_BOUTIQUE', 'le_Noir', 'nugnes1920', 'SNS', 'THEBS', 'LN-CC']);   // 12/16 7:20：THEBSとLN-CCが抜けていて新規が出ていたので足した
 
 // 同一商品判定: 品番（空白・ハイフン除去・大文字）とブランド名の両方が
 // BUYMA検索結果ブロック内に現れること。ブランド不明なら品番のみで判定し理由に明記。
