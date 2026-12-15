@@ -27,6 +27,10 @@ export function reconcile(cur, rows) {
 }
 export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left, jst }) {
   const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) return say('送信：合言葉が無い');
+  // BUYMAのAPIは1日およそ2,500件まで（12/15 19:40〜12/16 01:05の2,500件目で429。残りが戻る時刻は公表されていない）。429の後は60分あけて1件から試す。確認（最安など）は止めずに続ける
+  const LOG = (await read(OUT, "'送信記録'!A2:I", false)).filter(x => Number(x[8])), l429 = Math.max(0, ...LOG.filter(x => Number(x[6]) === 429).slice(-50).map(x => Number(x[8]))); if (mode === 'yes' && Date.now() - l429 < 60 * 60000) { say(`送信：BUYMAの1日の上限に当たっているので、この回は送らない（前に断られたのは ${Math.round((Date.now() - l429) / 60000)}分前）`); return { halt: '' }; }
+  // 値段の変更だけで1日分を使い切ると新規と停止が出せなくなるので、変更は24時間で1,200件まで
+  const CHG = Math.max(0, 1200 - LOG.filter(x => x[1] === '変更' && Number(x[6]) === 201 && Date.now() - Number(x[8]) < 864e5).length);
   const token = async () => { const r = await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); const j = JSON.parse(await r.text()); if (j.halt) throw new Error('停止中の札が立っている'); if (!j.token) throw new Error('鍵をもらえない'); return j.token; };
   const P0 = P.stop.length, C0 = P.change.length; let tk = await token(), halt = '', rows = []; const st = {}, t = mode === 'test';
   const flush = async () => { if (rows.length) { await append(OUT, '送信記録', RH, rows); rows = []; } };
@@ -45,15 +49,13 @@ export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left
   let n = C0 + P.same.length + P.hold.length + P0, ng = 0, stopOk = true;
   for (const c of t ? danger.slice(0, 1) : danger) { if (!go()) break; if (await stop(c)) { n--; ng = 0; } else if (++ng >= 3 || t) { stopOk = false; break; } }
   if (!stopOk) say('送信：「停止」が通らない。削除は使わず、停止だけ取りやめた');
-  // 変更2件につき新規1件の割合で交互に送る（変更が多い間、時間切れで新規が後回しになるため。12/15 22:50の回は新規145件のうち73件が残った）
-  const CH = t ? P.change.slice(0, 1) : P.change, AD = t ? P.add.slice(0, 1) : P.add; let ci = 0, ai = 0, w = 0, ngC = 0, ngA = 0, addOk = true, chOk = true;
-  const addOne = async () => {
-    if (n >= cap) { if (!stopOk || w >= weak.length) { addOk = false; return; } if (!(await stop(weak[w++]))) { stopOk = false; addOk = false; return; } n--; }
-    if (await post('新規', AD[ai++], buildProduct(AD[ai - 1]).product)) { n++; ngA = 0; } else if (++ngA >= 10) { addOk = false; say('送信：新規が続けて通らないので取りやめた'); }
-  };
-  while (go() && ((chOk && ci < CH.length) || (addOk && ai < AD.length))) {
-    for (let k = 0; k < 2 && go() && chOk && ci < CH.length; k++) { const c = CH[ci++]; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price))) ngC = 0; else if (++ngC >= 10) { chOk = false; say('送信：値段の変更が続けて通らないので取りやめた'); } }
-    if (go() && addOk && ai < AD.length) await addOne();
-  }
-  await flush(); say(`送信の結果 ${JSON.stringify(st)} ${halt}`); return { halt };
+  // 新規を先に全部、そのあと値段の変更（反応がある出品→値段の差が大きい順）
+  const AD = t ? P.add.slice(0, 1) : P.add, heat = c => (c.wish || 0) * 10 + (c.cart || 0) * 20 + (c.view || 0), gap = c => c.now ? Math.abs(c.now - c.price) / c.now : 0;
+  const CH = (t ? P.change.slice(0, 1) : [...P.change].sort((a, b) => heat(b) - heat(a) || gap(b) - gap(a))).slice(0, CHG); let w = 0;
+  ng = 0; for (const c of AD) { if (!go()) break;
+    if (n >= cap) { if (!stopOk || w >= weak.length) break; if (!(await stop(weak[w++]))) { stopOk = false; break; } n--; if (!go()) break; }
+    if (await post('新規', c, buildProduct(c).product)) { n++; ng = 0; } else if (++ng >= 10) { say('送信：新規が続けて通らないので取りやめた'); break; } }
+  ng = 0; for (const c of CH) { if (!go()) break; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price))) ng = 0; else if (++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } }
+  if (P.change.length > CH.length && !t) say(`送信：値段の変更 ${P.change.length}件のうち、今日の残りの枠は ${CHG}件`);
+  await flush(); say(`送信の結果 ${JSON.stringify(st)} ${halt}`); return { halt: halt.includes('429') ? '' : halt };
 }
