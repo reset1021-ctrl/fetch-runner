@@ -116,17 +116,8 @@ async function main() {
     if (!N(c.sku) && it) c.sku = it.sku; if (!N(c.sku)) { c.state = 'hold'; c.why = '品番が分からない'; }
   }
 
-  if (orders.length) {
-    const OH = ['知らせの時刻', '取引ID', '状態', '商品ID', '仕入れ先', '品番', '商品名', '色・サイズ', '売値', '数', 'クーポン', '今の原価', '粗利の見込み', '注文の時刻', '発送の期限', '仕入れ先URL', '注文の後に見た店の値段', '注文の後に見た店の在庫サイズ', '注文の後の判定'];
-    const had = new Set((await read(OUT, "'注文'!A2:C", false)).map(r => r[1] + '|' + r[2])), P1 = new Map((await read(OUT, "'計画'!A2:Q", false)).filter(r => r[2]).map(r => [String(r[2]), r])), by = new Map(cur.map(c => [String(c.id), c]));
-    const rows = orders.filter(o => !had.has(o.id + '|' + o.status)).map(o => { const c = by.get(o.pid) || {}, p = P1.get(o.pid) || [], cost = c.cost || num(p[10]) || null;
-      return [jst(Date.parse(o.at)), o.id, o.status, o.pid, c.shop || p[3] || '', c.sku || p[4] || '', o.name, o.opt, o.price, o.n, o.coupon || '', cost || '', cost && o.price ? (profitOf(o.price, cost)) * o.n : '', o.ordered, o.due, c.url || p[16] || '']; });
-    // 注文が入った後に、店の今の値段と在庫をもう一度見る（Shopifyの店だけ）
-    for (const x of rows) { const u = base(x[15]); let a = '', z = '', g = '店を見られない：手で確かめる'; if (cfg.shopify[x[4]] && handle(u)) try { const f = await fetch(`${cfg.shopify[x[4]]}/products/${handle(u)}.js`, { headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) });
-      if (f.status === 404) g = '店から消えた：発注しない'; else if (f.status === 200) { const j = JSON.parse(await f.text()), v = (j.variants || []).filter(y => y.available); a = v.length ? Math.min(...v.map(y => y.price)) / 100 : ''; z = v.map(y => y.option1).slice(0, 30).join('/');
-        const d = (shopInfo[x[4]] || { detail: new Map() }).detail.get(handle(u)), was = d && d.price; g = !v.length ? '在庫なし：発注しない' : was && a > was * 1.01 ? '店が値上げ：粗利を計算し直してから発注' : '在庫あり・値段は変わらず（サイズは列で確かめる）'; } } catch { } x.push(a, z, g); await sleep(1500); }
-    if (rows.length) await append(OUT, '注文', OH, rows); if (rows.length) await append(ORD, '注文', OH, rows).catch(e => say('注文の小さい表へ書けない：' + String(e && e.message || e).slice(0, 80))); say(`注文：これまで ${orders.length}件・今回あたらしく書いた ${rows.length}件`);
-  }
+  // 注文の一覧は orders.mjs が公式の受注APIから書く。ここでは注文の確認が止まっていないかだけを見張る
+  { const b = (await read(OUT, "'動作'!A2:C", false))[0] || [], h = num(b[1]) ? (Date.now() - num(b[1])) / 36e5 : null; say(`窓口の記録にある注文 ${orders.length}件・注文の確認は ${h === null ? '記録なし' : Math.round(h * 60) + '分前'}`); if (h === null || h > 2) await append(ORD, '注文', ['知らせの時刻', '取引ID', '状態', '商品ID', '仕入れ先', '品番', '商品名'], [[jst(), '注文の確認', '異常', '', '', '', '注文の確認が2時間以上動いていない']]).catch(() => { }); }
   if (Object.keys(noCost).length) say('原価が分からない理由 ' + JSON.stringify(noCost));
   // 1つの店の出品がまとめて「消えた」になる時は、店の表の形が変わった疑い。止めずにそのまま残す（12/15 SNSの53件が全部これになった）
   for (const sh of names) { const xs = cur.filter(c => c.shop === sh), g = xs.filter(c => c.why === '仕入れ先から消えた'); if (g.length >= 5 && g.length > xs.length * 0.3) for (const c of g) { c.state = 'hold'; c.why = '店の表とまとめて合わない（確かめが要る）'; } }

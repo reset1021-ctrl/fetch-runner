@@ -1,0 +1,46 @@
+// BUYMAの注文を、公式の受注API（GET orders.json）で直接見て「BUYMA 注文一覧」に書く（12/16 陽貴さん「プログラムで検知して、注文があった時だけAIが起きる形に」）。
+// 表に行が増えるのは、新しい注文・状態の変化・仕組みの異常の時だけ。AIはこの表が変わった時だけ起きればよい。
+// 公開の記録（GitHubのログ）には件数だけを出す。お客様の名前・住所・電話は読み捨てて、どこにも書かない。
+import { google } from 'googleapis';
+import { append, replaceAll } from './sheets.mjs';
+import { profitOf, hoursAgo } from './ichihon-logic.mjs';
+import fs from 'node:fs';
+const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
+const OUT = '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU', ORD = '1et6MQyCe41WwstAKl7kPaHuiarUKOMEYNUGxii701VQ', RAW = process.env.RAW_SHEET_ID, EVERY = Number(process.env.EVERY_MIN || 10);
+const sleep = ms => new Promise(r => setTimeout(r, ms)), jst = (t = Date.now()) => new Date(t + 9 * 36e5).toISOString().slice(0, 16).replace('T', ' '), say = s => console.log(s), num = v => v === '' || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v);
+const read = async (id, range) => { try { return (await api.spreadsheets.values.get({ spreadsheetId: id, range })).data.values || []; } catch (e) { if ((e.code || e.status) === 400) return []; throw new Error('表を読めない'); } };
+export const OH = ['知らせの時刻', '取引ID', '状態', '商品ID', '仕入れ先', '品番', '商品名', '色・サイズ', '売値', '数', 'クーポン', '原価', '粗利の見込み', '注文の時刻', '発送の期限', '仕入れ先URL', '店の今の値段', '店の今の在庫サイズ', '判定'];
+export const ST = { new: '受注', waiting_on_payment: '仮受注', product_sent: '発送済み', product_received: '購入者に到着', canceled: 'キャンセル', forcibly_canceled: '強制キャンセル' };
+// 新しい行だけを選ぶ。古い注文を初めて書く時は、知らせの時刻を注文の時刻にして「新しい注文」と読みちがえないようにする
+export function pick(list, had, now = Date.now()) {
+  return list.filter(o => o && o.id && !had.has(o.id + '|' + (ST[o.status] || o.status))).map(o => { const t = Date.parse(String(o.ordered_at || o.pre_ordered_at || '').replace(/ ([+-]\d{4})$/, '$1').replace(' ', 'T')), p = o.product || {}, old = Number.isFinite(t) && now - t > 24 * 36e5 && ![...had].some(x => x.startsWith(o.id + '|'));
+    return { at: jst(old ? t : now), id: String(o.id), st: ST[o.status] || o.status || '', pid: String(p.id || ''), ref: p.reference_number || '', name: p.name || '', opt: o.color_size_text || '', price: num(o.unit_price) || 0, n: num(o.amount) || 1, coupon: num(o.coupon && o.coupon.price) || 0, ordered: Number.isFinite(t) ? jst(t) : '', due: String(o.shipping_deadline || ''), fresh: !old && (o.status === 'new' || o.status === 'waiting_on_payment') }; });
+}
+export const verdict = (v, was) => { const a = v.length ? Math.min(...v.map(y => y.price)) / 100 : null; return [a ?? '', v.map(y => y.option1).slice(0, 30).join('/'), !v.length ? '在庫なし：発注しない' : was && a > was * 1.01 ? '店が値上げ：粗利を計算し直してから発注' : '在庫あり：注文のサイズがあるか列で確かめて発注']; };
+async function main() {
+  const beat = (await read(OUT, "'動作'!A2:C"))[0] || []; if (process.env.FORCE !== '1' && num(beat[1]) && Date.now() - num(beat[1]) < EVERY * 60000) return say('注文の確認：前の確認から間もないのでとばす');
+  const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) throw new Error('合言葉が無い');
+  const tk = JSON.parse(await (await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) })).text()).token; if (!tk) throw new Error('鍵をもらえない');
+  let u = 'https://personal-shopper-api.buyma.com/api/v1/orders.json?status=any', list = [], st = 0;
+  for (let i = 0; u && i < 10; i++) { const r = await fetch(u, { headers: { 'X-Buyma-Personal-Shopper-Api-Access-Token': tk }, signal: AbortSignal.timeout(60000) }); st = r.status; if (st !== 200) break; const j = JSON.parse(await r.text()); list.push(...(Array.isArray(j) ? j : j.orders || [])); u = (String(r.headers.get('link') || '').match(/<([^>]+)>;\s*rel="?next"?/) || [])[1] || ''; await sleep(1000); }
+  const cnt = {}; for (const o of list) cnt[ST[o.status] || o.status] = (cnt[ST[o.status] || o.status] || 0) + 1; say(`注文の確認：応答 ${st}・BUYMAにある注文 ${list.length}件 ${JSON.stringify(cnt)}`);
+  const rows0 = await read(ORD, "'注文'!A2:S"), had = new Set(rows0.map(r => r[1] + '|' + r[2])), add = [];
+  const bad = async (id, why) => { const last = rows0.filter(r => r[1] === id).pop(); const h = last ? hoursAgo(last[0]) : null; if (h === null || h > 6) add.push([jst(), id, '異常', '', '', '', why]); };
+  if (st !== 200) await bad('注文の確認', `BUYMAの受注APIが応答 ${st}。注文が見えていない`);
+  const P = pick(list, had); if (P.length) {
+    const cur = new Map((await read(OUT, "'今の出品'!A2:M")).map(r => [String(r[0]), r])), pl = new Map((await read(OUT, "'計画'!A2:Q")).filter(r => r[2]).map(r => [String(r[2]), r])), shops = JSON.parse(fs.readFileSync('shops.json', 'utf8')).shopify;
+    for (const o of P) { const c = cur.get(o.pid) || [], p = pl.get(o.pid) || [], url = p[16] || c[6] || '', shop = p[3] || c[5] || '', cost = num(p[10]) || num(c[8]), h = (url.match(/\/products\/([^?#/]+)/) || [])[1]; let v = ['', '', o.fresh ? '店を見られない：手で確かめる' : ''];
+      if (o.fresh && h && shops[shop]) try { const f = await fetch(`${shops[shop]}/products/${h}.js`, { headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); if (f.status === 404) v = ['', '', '店から消えた：発注しない']; else if (f.status === 200) v = verdict((JSON.parse(await f.text()).variants || []).filter(y => y.available)); } catch { }
+      add.push([o.at, o.id, o.st, o.pid, shop, p[4] || c[2] || '', o.name, o.opt, o.price, o.n, o.coupon || '', cost || '', cost && o.price ? profitOf(o.price, cost) * o.n : '', o.ordered, o.due, url, ...v]); }
+  }
+  // 仕組みの見張り：出品のプログラムが3時間動いていなければ起こし直し、知らせる。店の表が30時間より古い時も知らせる
+  if (process.env.GH_TOKEN && process.env.GITHUB_REPOSITORY) try {
+    const g = (p, o) => fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/ichihon.yml/${p}`, { ...o, headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(30000) });
+    const rs = JSON.parse(await (await g('runs?per_page=5')).text()).workflow_runs || [], live = rs.some(r => ['in_progress', 'queued', 'pending', 'waiting'].includes(r.status)), last = Math.max(0, ...rs.filter(r => r.status === 'completed').map(r => Date.parse(r.updated_at))), fail = rs.filter(r => r.status === 'completed').slice(0, 2).every(r => r.conclusion !== 'success') && rs.filter(r => r.status === 'completed').length >= 2;
+    if (!live && Date.now() - last > 3 * 36e5) { const d = await g('dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { live: 'yes' } }) }); await bad('出品のプログラム', `3時間動いていなかった。起こし直した（応答 ${d.status}）`); } else if (fail) await bad('出品のプログラム', '2回続けて失敗した');
+  } catch { say('出品のプログラムの見張りは、この回は見られなかった'); }
+  const old = (await read(RAW, "'状態'!A2:G")).map(r => [r[0], hoursAgo(r[6])]).filter(x => x[1] === null || x[1] > 30).map(x => x[0]); if (old.length) await bad('店の表', '30時間より古い店：' + old.join('・'));
+  if (add.length) await append(ORD, '注文', OH, add); await replaceAll(OUT, '動作', ['注文の確認の時刻', '時刻(ms)', 'BUYMAにある注文の数'], [[jst(), Date.now(), list.length]]);
+  say(`注文一覧に足した行 ${add.length}件（うち新しい注文 ${P.filter(o => o.fresh).length}件・異常 ${add.filter(r => r[2] === '異常').length}件）`);
+}
+if (process.argv[1] && process.argv[1].endsWith('orders.mjs')) main().catch(e => { say('注文の確認でエラー：' + String(e && e.message || e).slice(0, 120)); process.exit(1); });

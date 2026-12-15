@@ -83,6 +83,13 @@ jobs:
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'   # ★台帳専用スプレッドシートのIDをここへ（空の間は旧巡回のまま）
           MAX_MIN: '50'
           PART: ${{ needs.plan.outputs.part }}
+      # 注文の確認（AIは使わない）。この鎖は数分おきに回るので、10分に1回だけ公式の受注APIを見る。失敗しても取得の鎖は止めない
+      - if: always() && matrix.mode == 'pages'
+        continue-on-error: true
+        run: node orders.mjs
+        env:
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          GH_TOKEN: ${{ github.token }}
   next:
     # 鎖：mode=hourly で動いた回だけが、終わったら次の回を呼ぶ（時刻表や送った時の回は呼ばないので、鎖は1本のまま）
     needs: fetch
