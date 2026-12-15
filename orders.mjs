@@ -27,6 +27,8 @@ async function main() {
     let u = B + q, got = [], shape = ''; for (let i = 0; u && i < 10; i++) { const r = await fetch(u, { headers: H, signal: AbortSignal.timeout(60000) }); st = r.status; const x = await r.text(); if (st !== 200) break; const j = JSON.parse(x); shape = Array.isArray(j) ? '配列' : '箱:' + Object.keys(j).slice(0, 5).join('/'); got.push(...(Array.isArray(j) ? j : j.orders || [])); u = (String(r.headers.get('link') || '').match(/<([^>]+)>;\s*rel="?next"?/) || [])[1] || ''; await sleep(1000); }
     tried.push(`${q || '条件なし'}＝${st}・${got.length}件・${shape}`); if (got.length) { list = got; break; } if (st === 401 || st === 403 || st === 429) break; await sleep(1000);
   }
+  // 12/16 06:55：一覧が0件の時、画面にある取引（CHECK_ID）を名指しで読めるかを確かめる。出すのは応答の番号と状態だけ
+  if (!list.length && process.env.CHECK_ID) { const r = await fetch(B.replace('.json', `/${process.env.CHECK_ID}.json`), { headers: H, signal: AbortSignal.timeout(60000) }); const x = await r.text(); let o = null; try { o = JSON.parse(x); o = o.order || o; } catch { } tried.push(`名指し ${process.env.CHECK_ID}＝${r.status}・${o && o.status ? ST[o.status] || o.status : '中身なし'}`); }
   say('注文の聞き方 ' + tried.join(' ／ '));
   const cnt = {}; for (const o of list) cnt[ST[o.status] || o.status] = (cnt[ST[o.status] || o.status] || 0) + 1; say(`注文の確認：応答 ${st}・BUYMAにある注文 ${list.length}件 ${JSON.stringify(cnt)}`);
   const rows0 = await read(ORD, "'注文'!A2:S"), had = new Set(rows0.map(r => r[1] + '|' + r[2])), add = [];

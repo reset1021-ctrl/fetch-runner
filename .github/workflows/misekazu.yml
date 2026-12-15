@@ -24,3 +24,10 @@ jobs:
           OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
+      - name: 注文を名指しで確かめる（読むだけ）
+        if: always()
+        run: node orders.mjs
+        env:
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          FORCE: '1'
+          CHECK_ID: '35468606'
