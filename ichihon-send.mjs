@@ -45,7 +45,15 @@ export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left
   let n = C0 + P.same.length + P.hold.length + P0, ng = 0, stopOk = true;
   for (const c of t ? danger.slice(0, 1) : danger) { if (!go()) break; if (await stop(c)) { n--; ng = 0; } else if (++ng >= 3 || t) { stopOk = false; break; } }
   if (!stopOk) say('送信：「停止」が通らない。削除は使わず、停止だけ取りやめた');
-  ng = 0; for (const c of t ? P.change.slice(0, 1) : P.change) { if (!go()) break; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price))) ng = 0; else if (++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } }
-  ng = 0; let w = 0; for (const c of t ? P.add.slice(0, 1) : P.add) { if (!go()) break; if (n >= cap) { if (!stopOk || w >= weak.length) break; if (!(await stop(weak[w++]))) { stopOk = false; break; } n--; } if (await post('新規', c, buildProduct(c).product)) { n++; ng = 0; } else if (++ng >= 10) { say('送信：新規が続けて通らないので取りやめた'); break; } }
+  // 変更2件につき新規1件の割合で交互に送る（変更が多い間、時間切れで新規が後回しになるため。12/15 22:50の回は新規145件のうち73件が残った）
+  const CH = t ? P.change.slice(0, 1) : P.change, AD = t ? P.add.slice(0, 1) : P.add; let ci = 0, ai = 0, w = 0, ngC = 0, ngA = 0, addOk = true, chOk = true;
+  const addOne = async () => {
+    if (n >= cap) { if (!stopOk || w >= weak.length) { addOk = false; return; } if (!(await stop(weak[w++]))) { stopOk = false; addOk = false; return; } n--; }
+    if (await post('新規', AD[ai++], buildProduct(AD[ai - 1]).product)) { n++; ngA = 0; } else if (++ngA >= 10) { addOk = false; say('送信：新規が続けて通らないので取りやめた'); }
+  };
+  while (go() && ((chOk && ci < CH.length) || (addOk && ai < AD.length))) {
+    for (let k = 0; k < 2 && go() && chOk && ci < CH.length; k++) { const c = CH[ci++]; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price))) ngC = 0; else if (++ngC >= 10) { chOk = false; say('送信：値段の変更が続けて通らないので取りやめた'); } }
+    if (go() && addOk && ai < AD.length) await addOne();
+  }
   await flush(); say(`送信の結果 ${JSON.stringify(st)} ${halt}`); return { halt };
 }

@@ -133,7 +133,7 @@ async function main() {
   const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = hotStop, err = 0;
   const flush = async () => { if (buf.length) { await append(OUT, '最安', H, buf); buf = []; } if (rbuf.length) { await append(OUT, '反応', RXH, rbuf); rbuf = []; } };
   for (const w of want) {
-    if (hotStop) break; const k = w.id ? '#' + w.id : N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE === 'yes' ? 13 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
+    if (hotStop) break; const k = w.id ? '#' + w.id : N(w.sku); if (asked.has(k)) continue; if (left() < (LIVE === 'yes' ? 21 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
     if (w.id) {   // 反応の読み直し。読めない時は前の数字のまま
       if (rng >= 10) continue; let s2 = 0, b2 = ''; try { const x = await fetch(`https://www.buyma.com/item/${w.id}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s2 = x.status; b2 = s2 === 200 ? await x.text() : ''; } catch { }
       if (s2 === 403 || s2 === 429) { stopWhy = `BUYMAが${s2}を返したので止めた`; break; } const z = reaction(b2); if (z) { const row = [w.id, z.view, z.wish, num((rx.get(w.id) || [])[3]) || 0, Date.now()]; rbuf.push(row); putRx(row); rn++; rng = 0; } else rng++; await sleep(2500); continue;
