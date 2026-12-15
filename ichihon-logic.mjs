@@ -119,3 +119,18 @@ export function fxNext(q) {
   for (const k of Object.keys(range)) { const v = 1 / Number(q[k]); if (!(v >= range[k][0] && v <= range[k][1])) return null; o[k] = Math.round(v * 1.0363 * 10) / 10; }
   o.ANTONIOLI = Math.round(o.EUR * 1.1 * 10) / 10; return o;
 }
+
+// サイズごとの在庫：店で今買えるサイズが、うちの出品のサイズと同じ書き方の時だけ、店に無いサイズを「在庫なし」、戻ったサイズを「買付可」にする。書き方が違う時は触らない（null）
+const SZ = s => String(s || '').normalize('NFKC').toUpperCase().replace(/\s+/g, '');
+export function sizeFix(raw, inStock) {
+  let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; } if (!o || !Array.isArray(o.variants) || !o.variants.length) return null;
+  const have = new Set((inStock || []).map(SZ).filter(Boolean)); if (!have.size) return null;
+  const val = v => SZ(((v.options || []).find(x => x.type === 'size') || {}).value), mine = new Set(o.variants.map(val).filter(Boolean)); if (mine.size < 2) return null;
+  for (const h of have) if (!mine.has(h)) return null;
+  let off = 0, on = 0; const vs = o.variants.map(v => { const want = have.has(val(v)) ? 'purchase_for_order' : 'out_of_stock'; if (v.stock_type === want || v.stock_type === 'stock_in_hand') return v; want === 'out_of_stock' ? off++ : on++; return { ...v, stock_type: want }; });
+  return off || on ? { variants: vs, off, on } : null;
+}
+// 日本時間の「2026-12-16 05:30」が今から何時間前か。読めなければ null
+export const hoursAgo = (s, now = Date.now()) => { const t = Date.parse(String(s || '').trim().replace(' ', 'T').slice(0, 16) + ':00+09:00'); return Number.isFinite(t) ? (now - t) / 36e5 : null; };
+// 出してから14日たっても閲覧もほしいものも0の出品は点を下げ、候補と入れ替わりやすくする
+export const coldPenalty = (pub, rx, now = Date.now()) => { const h = hoursAgo(String(pub || '').replace(/\//g, '-'), now); return h !== null && h > 14 * 24 && rx && !Number(rx[1]) && !Number(rx[2]) ? -3 : 0; };

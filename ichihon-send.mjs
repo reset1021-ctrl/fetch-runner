@@ -6,9 +6,10 @@ const API = 'https://personal-shopper-api.buyma.com/api/v1/products.json', sleep
 export const RH = ['時刻', '区分', '商品ID', '管理番号', '品番', '値段', '応答', '受付番号・理由', '時刻(ms)'];
 // 今の出品を送り直すには中身の全部が要る（12/15 19:40 の試しで分かった。番号だけだと422）。webhookに残っている中身から組み立てる
 const KEYS = ['name', 'comments', 'brand_id', 'category_id', 'order_quantity', 'buying_area_id', 'buying_city_id', 'shipping_area_id', 'shipping_city_id', 'buying_shop_name', 'style_numbers', 'shop_urls', 'options', 'variants', 'shipping_methods', 'tags', 'duty', 'season_id', 'theme_id', 'model_id', 'colorsize_comments', 'size_unit', 'regular_price', 'reference_price', 'buyer_notes'];
-export function full(raw, id, control, price) {
+export function full(raw, id, control, price, fix) {
   let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; } if (!o || !o.name || !o.images || !o.images.length || !o.variants) return null;
   const p = { id: Number(id), control, price: price || o.price, available_until: String(o.available_until || '').replace(/\//g, '-').slice(0, 10) }; if (o.reference_number) p.reference_number = o.reference_number;
+  if (o.variants && fix) o = { ...o, variants: fix.variants };
   for (const k of KEYS) if (o[k] !== null && o[k] !== undefined && !(Array.isArray(o[k]) && !o[k].length)) p[k] = o[k];
   p.images = o.images.map(x => ({ path: x.path, position: x.position })).sort((a, b) => a.position - b.position); return p;
 }
@@ -66,10 +67,13 @@ export async function sendPlan({ P, cap, mode, read, append, OUT, RAW, say, left
   // 新規を先に全部、そのあと値段の変更（反応がある出品→値段の差が大きい順）
   const AD = t ? P.add.slice(0, 1) : P.add, heat = c => (c.wish || 0) * 10 + (c.cart || 0) * 20 + (c.view || 0), gap = c => c.now ? Math.abs(c.now - c.price) / c.now : 0;
   const CH = (t ? P.change.slice(0, 1) : [...P.change].sort((a, b) => heat(b) - heat(a) || gap(b) - gap(a))).slice(0, CHG); let w = 0;
-  ng = 0; for (const c of AD) { if (!go()) break;
-    if (n >= cap) { if (!stopOk || w >= weak.length) break; if (!(await stop(weak[w++]))) { stopOk = false; break; } n--; if (!go()) break; }
-    if (await post('新規', c, buildProduct(c).product)) { n++; ng = 0; } else if (++ng >= 10) { say('送信：新規が続けて通らないので取りやめた'); break; } }
-  ng = 0; for (const c of CH) { if (!go()) break; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price))) ng = 0; else if (++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } }
+  const isRed = c => !!c.red, change = async list => { ng = 0; for (const c of list) { if (!go()) break; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price, c.fix))) ng = 0; else if (++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } } };
+  // 今の値段だと赤字になる出品は、新規より先に直す（1日の枠の外）。5,000件に届くまでは新規→値段、届いた後は値段→入れ替えの順（入れ替えが枠を使い切って値段が古くなるのを防ぐ）
+  if (!t) await change(P.change.filter(isRed));
+  const addAll = async () => { ng = 0; for (const c of AD) { if (!go() || c.sent) { if (c.sent) continue; break; }
+    if (n >= cap) { if (!stopOk || w >= weak.length || !swap) break; if (!(await stop(weak[w++]))) { stopOk = false; break; } n--; if (!go()) break; }
+    c.sent = 1; if (await post('新規', c, buildProduct(c).product)) { n++; ng = 0; } else if (++ng >= 10) { say('送信：新規が続けて通らないので取りやめた'); break; } } };
+  let swap = false; await addAll(); await change(t ? CH : CH.filter(c => !isRed(c))); swap = true; if (!t) await addAll();
   if (P.change.length > CH.length && !t) say(`送信：値段の変更 ${P.change.length}件のうち、今日の残りの枠は ${CHG}件`);
   await flush(); say(`送信の結果 ${JSON.stringify(st)} ${halt}`); return { halt: halt.includes('429') ? '' : halt };
 }
