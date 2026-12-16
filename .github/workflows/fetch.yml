@@ -51,7 +51,8 @@ jobs:
           elif [ "$EV" = workflow_dispatch ]; then
             [ "$H" = 03 ] && modes='["pages","shopify"]';
             # 12/16：1回で読み切れない店（italist）の続きを、11時まで待たずに朝4〜7時台にも読む。全部取れていれば何もしない
-            case "$H" in 04|05|06|07|11|19) true;; *) false;; esac && { modes='["pages","shopify"]'; part=cont; }
+            case "$H" in 03) ;; 04|05|06|07|11|19) modes='["pages","shopify"]'; part=cont;;
+              *) modes='["pages","shopify"]'; part=again;; esac   # ほかの時間は、軽い店（商品リストで取る店）だけを1時間ごとに読み直す
           fi
           echo "modes=$modes" >> "$GITHUB_OUTPUT"; echo "part=$part" >> "$GITHUB_OUTPUT"
           echo "日本時間 ${H}時台：$modes $part"

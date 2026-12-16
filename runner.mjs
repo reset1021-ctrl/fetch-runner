@@ -66,6 +66,9 @@ async function shopify() {
   // 同じ日に二度回さない（鎖の回が同じ時間帯に2回来ても重ならないように）
   const today = jst().slice(0, 10); const times = Object.values(prev).map(r => String(r[6] || ''));
   const again = process.env.PART === 'again';   // 取り直し：「商品リスト」で取る店だけを、今日もう一度取る（棚ごとの大きい店は触らない）
+  // 1時間ごとの読み直し（12/16 在庫切れ・セール・新商品を早く拾うため）：「商品リスト」で取る店の全部が55分以内に取れていれば、とばす（鎖の回が同じ1時間に何度も来るため）
+  const light = Object.keys(shops).filter(x => prev[x] && !String(prev[x][4] || '').startsWith('棚ごと'));
+  if (again && light.length && light.every(x => Date.now() - Date.parse(String(prev[x][6] || '').replace(' ', 'T') + ':00+09:00') < 55 * 60000)) return say('Shopify：1時間以内に読み直した（とばす）');
   if (!cont && !again && times.length && times.every(t => t.slice(0, 10) === today)) return say('Shopify：今日の全店の取得は済んでいる（とばす）');
   if (cont && times.some(t => t.slice(0, 10) === today && Date.now() - Date.parse(t.replace(' ', 'T') + ':00+09:00') < 0)) return say('Shopify：2時間以内に取った（続きはとばす）');
   const todo = Object.entries(shops).filter(([shop]) => again ? !(prev[shop] && String(prev[shop][4] || '').startsWith('棚ごと')) : !cont || (prev[shop] && prev[shop][1] === 'いいえ'));
