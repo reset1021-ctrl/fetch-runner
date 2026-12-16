@@ -13,7 +13,7 @@ export const fillUrls = (urls, shop) => (Array.isArray(urls) ? urls : []).map(u 
 export function full(raw, id, control, price, fix) {
   let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; } if (!o || !o.name || !o.images || !o.images.length || !o.variants) return null;
   const p = { id: Number(id), control, price: price || o.price, available_until: String(o.available_until || '').replace(/\//g, '-').slice(0, 10) }; if (o.reference_number) p.reference_number = o.reference_number;
-  if (o.variants && fix) o = { ...o, variants: fix.variants };
+  if (o.variants && fix) o = { ...o, variants: fix.variants, ...(fix.rebuild ? { options: fix.options, comments: fix.comments } : {}) };
   for (const k of KEYS) if (o[k] !== null && o[k] !== undefined && !(Array.isArray(o[k]) && !o[k].length)) p[k] = o[k];
   if (control === 'suspend' && p.shop_urls) p.shop_urls = fillUrls(p.shop_urls, o.buying_shop_name);
   p.images = o.images.map(x => ({ path: x.path, position: x.position })).sort((a, b) => a.position - b.position); return p;

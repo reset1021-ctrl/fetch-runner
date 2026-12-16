@@ -35,12 +35,15 @@ async function get(url) {
 // ===== Shopify：店ごとに products.json を最後のページまで。店ごとに別の表「S_<店>」へ書く =====
 // Shopify は1つの一覧で100ページ（25,000件）までしか出さない。そこで止まった店は、商品の棚（コレクション）ごとに
 // 取り直して重複を除く（Shopify が用意している普通の入口。回避ではない）。
+// サイズは、選択肢の名前が「Size」の欄から読む。1番目と決め打ちすると、JULIAN（Color、Size の順）で色がサイズに入る（12/16 16時に見つけた）
+// 名前で分からない店は今までどおり1番目。ただし1番目が色だけの店はサイズ無しにする
+export const sizesOf = (x, av) => { const on = (x.options || []).map(o => String((o && o.name) || o || '')); let i = on.findIndex(n => /size|サイズ|taglia|taille|größe|talla/i.test(n)); if (i < 0) { if (/colou?r|colore|couleur|farbe|カラー|色/i.test(on[0] || '')) return []; i = 0; } return [...new Set(av.map(v => v['option' + (i + 1)]).filter(Boolean))]; };
 const rowOf = (shop, root, x, cur) => {
   const vs = x.variants || []; const av = vs.filter(v => v.available);
   return [shop, x.handle, x.vendor || '', String(x.title || '').slice(0, 120), x.product_type || '', (x.tags || []).slice(0, 15).join(','),
     vs.map(v => v.sku).filter(Boolean).slice(0, 10).join(','), av.length ? Math.min(...av.map(v => +v.price)) : '',
     av.length ? Math.max(...av.map(v => +v.price)) : '', Math.max(0, ...vs.map(v => +(v.compare_at_price || v.price))),
-    av.map(v => v.option1).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, jst(), cur,
+    sizesOf(x, av).slice(0, 30).join('/'), av.length ? 'あり' : 'なし', `${root}/products/${x.handle}`, jst(), cur,
     (x.images || []).map(i => i && i.src).filter(Boolean).slice(0, 4).join(' ')];   // 2026-12-11 送信用JSONの自動作成用に画像URL（最大4枚・空白区切り）を足した
 };
 async function pageAll(base, onPage, startPage = 1) {   // 1つの一覧を startPage から最後まで（または100ページまで）

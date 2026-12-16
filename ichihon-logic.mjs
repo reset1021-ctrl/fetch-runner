@@ -137,6 +137,20 @@ export function sizeFix(raw, inStock) {
   let off = 0, on = 0; const vs = o.variants.map(v => { const want = have.has(val(v)) ? 'purchase_for_order' : 'out_of_stock'; if (v.stock_type === want || v.stock_type === 'stock_in_hand') return v; want === 'out_of_stock' ? off++ : on++; return { ...v, stock_type: want }; });
   return off || on ? { variants: vs, off, on } : null;
 }
+// サイズの欄に色の名前が入ったまま出た出品（JULIAN。店の1番目の選択肢が色だった）を、店の今のサイズで入れ直す。全部のサイズが色の名前の時だけ。1つでも違えば触らない（null）
+const COLW = /^(nero|bianco|blu|azzurro|celeste|marrone|grigio|verde|rosso|rosa|beige|giallo|arancione|viola|lilla|oro|argento|bordeaux|fucsia|fuxia|panna|avorio|multicolou?r|multicolore|fantasia|trasparente|black|white|blue|light blue|brown|gr[ea]y|green|red|pink|yellow|orange|purple|gold|silver|burgundy|fuchsia|transparent)$/i;
+export const isColorWord = s => { const w = String(s || '').normalize('NFKC').trim(); return COLW.test(w) || w.split(/[\/ ]+/).filter(Boolean).every(x => COLW.test(x)) && !!w; };
+export function sizeRebuild(raw, inStock) {
+  let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; } if (!o || !Array.isArray(o.variants) || !o.variants.length || !Array.isArray(o.options)) return null;
+  const old = [...new Set(o.variants.map(v => ((v.options || []).find(x => x.type === 'size') || {}).value).filter(Boolean))], cols = o.options.filter(x => x.type === 'color');
+  const sizes = [...new Set((inStock || []).map(plain).filter(Boolean))].slice(0, 20); if (!old.length || !old.every(isColorWord) || !sizes.length || sizes.some(isColorWord) || cols.length !== 1) return null;
+  const line = /在庫のあるサイズ：[^\n]*/; if (!line.test(o.comments || '')) return null;   // 一本プログラムが出した形の物だけ
+  const c = { type: 'color', value: cols[0].value, master_id: cols[0].master_id, position: 1 };
+  return { off: sizes.length, on: 0, rebuild: 1, comments: String(o.comments).replace(line, () => `在庫のあるサイズ：${sizes.join('／')}`), options: [c, ...sizes.map((s, j) => ({ type: 'size', value: s, master_id: 0, position: j + 1 }))],
+    variants: sizes.map(s => ({ options: [{ type: 'color', value: c.value }, { type: 'size', value: s }], stock_type: 'purchase_for_order', order_quantity: 1 })) };
+}
+// 一本プログラムが出した出品で、サイズが色の名前ではない物
+export const sizeRebuilt = raw => { let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return false; } const z = o && Array.isArray(o.variants) ? o.variants.map(v => ((v.options || []).find(x => x.type === 'size') || {}).value).filter(Boolean) : []; return z.length > 0 && !z.some(isColorWord) && /在庫のあるサイズ：/.test(o.comments || ''); };
 // 日本時間の「2026-12-16 05:30」が今から何時間前か。読めなければ null
 export const hoursAgo = (s, now = Date.now()) => { const t = Date.parse(String(s || '').trim().replace(' ', 'T').slice(0, 16) + ':00+09:00'); return Number.isFinite(t) ? (now - t) / 36e5 : null; };
 // 出してから14日たっても閲覧もほしいものも0の出品は点を下げ、候補と入れ替わりやすくする
