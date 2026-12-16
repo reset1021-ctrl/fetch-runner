@@ -31,16 +31,18 @@ window.ENTO = (() => {
     if (!c) return '品番・ブランド・色が全部合うカタログが無い';
     const o = await tana(x.sku); await sleep(1500); if (!o) return '他店の値段が読めない'; if (o.mine) return 'もう自分の出品がある'; if (o.min && x.price >= o.min) return `最安でなくなった（他店 ${o.min}円）`; if (o.near && x.price >= o.near) return `色番号を省いた同じ品番らしい出品の方が安い（${o.near}円）`; if (!o.min && x.kind === '最安で利益あり') return '他店が居なくなった（並べ直す）';
     if (!tpl[x.shop]) { const r = await api('/rorapi/sell/products/' + TPL[x.shop]); if (!r.j) return '写す元が読めない'; tpl[x.shop] = r.j.data; await sleep(1000); }
-    const T = tpl[x.shop], title = c.brand.title.match(/^(.*?)[（(](.*)[)）]$/), name = `${x.brand} ${x.label} ${x.col}`.slice(0, 60), sizes = [...new Set(x.sizes)];
+    // 種類はBUYMAのカタログを正しいとする（12/16：店の名前から決めた種類が、水着をポロシャツ、Tシャツをシャツにしていた）
+    const ck = c.category && c.category.id; if (!ck) return 'カタログに種類が無い'; const label = x.cat === ck ? x.label : c.category.name, kind = x.cat === ck ? '' : `（種類を直した：${x.label}→${label}）`; if (/バッグ|財布|靴|シューズ/.test(c.category.ancestor_path) !== /バッグ|財布|カード|スニーカー|ブーツ|サンダル|パンプス|ローファー|バレエ/.test(x.label)) return '種類が大きく違う ' + c.category.ancestor_path + '>' + c.category.name;
+    const T = tpl[x.shop], title = c.brand.title.match(/^(.*?)[（(](.*)[)）]$/), name = `${x.brand} ${label} ${x.col}`.slice(0, 60), sizes = [...new Set(x.sizes)];
     const bc = await api('/rorapi/item_image/bulk_create.json', { images: c.images.slice(0, 20).map((e, i) => ({ catalogImageId: e.id, index: i + 1, image_url: e.path })) }); if (!bc.j || !bc.j.images || bc.j.images.some(m => String(m.status) !== '0')) return 'カタログ画像を取り込めない ' + bc.st;
     const line = /在庫のあるサイズ：[^\n]*/, base = T.comment.slice(T.comment.indexOf('\n')); if (!line.test(base) || !/Style No: [^\n]*$/.test(base)) return '写す元の説明文の形が違う';
     const body = { status: 'publish', item_images: bc.j.images.map((m, i) => ({ id: null, position: i + 1, image_key: m.img_key, image_index: Number(m.image_index), _destroy: false, catalog_image_id: c.images[i].id, catalog_image_source: 'sell_ui', is_checked: false })), name,
-      comment: name + base.replace(line, () => '在庫のあるサイズ：' + sizes.join('／')).replace(/Style No: [^\n]*$/, () => 'Style No: ' + x.sku), category_id: x.cat, brand: { id: x.bid, text: title ? title[2] : c.brand.title, phonetic: title ? title[1] : c.brand.title }, season_id: 0, theme_id: 0,
+      comment: name + base.replace(line, () => '在庫のあるサイズ：' + sizes.join('／')).replace(/Style No: [^\n]*$/, () => 'Style No: ' + x.sku), category_id: ck, brand: { id: x.bid, text: title ? title[2] : c.brand.title, phonetic: title ? title[1] : c.brand.title }, season_id: 0, theme_id: 0,
       shipping_methods: T.shipping_methods, shop_name: '', period: new Date(Date.now() + 87 * 864e5).toISOString().slice(0, 10) + 'T23:59:59+09:00', tags: [], memo: 'カタログ画像', purchase_area: T.purchase_area, shipping_area: T.shipping_area,
       colors: [{ master_id: x.colId, name: x.col }], sizes: sizes.map(n => ({ master_id: 0, name: n, details: [] })), colorsizes: [sizes.map(() => ({ selectable: 1 }))], variations_note: 'サイズ表記は仕入れ先のものです。', model_id: 0, size_unit_id: 1, price: x.price, reference_price_type: 'none', variable_price_type: 'none',
       style_numbers: [{ number: x.sku, memo: '' }], include_duty: false, duty_type: '', capacity_amount: '2', unit_summary: '0', reference_number: `${x.shop}-${k}`, shop_urls: [{ label: x.shop, url: x.url, description: `仕入値${x.cost}円` }] };
     const v = await api('/rorapi/sell/products/validation', body); if (v.st < 200 || v.st > 299) return `BUYMAの検査で不合格 ${v.st} ${v.t.slice(0, 160)}`;
-    ready.set(k, { x, body, at: Date.now(), other: o }); return '合格';
+    ready.set(k, { x, body, at: Date.now(), other: o }); return '合格' + kind;
   }
   async function junbi(list) {   // 公開はしない
     const cat = new Map(); for (const r of await all('ento_catalog', 'p')) for (const s of new Set([N(r[2]), N(r[3])])) if (s) { if (!cat.has(s)) cat.set(s, []); cat.get(s).push(r); }

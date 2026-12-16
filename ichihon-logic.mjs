@@ -23,7 +23,7 @@ export const CAT = [
   [/piumino|down jacket|puffer/i, 3062, 3302, 'ダウンジャケット', W, 0], [/trench/i, 4105, 3308, 'トレンチコート', W, 0], [/\bcoat\b|cappott|parka/i, 3060, 3300, 'コート', W, 0],
   [/bomber|blouson/i, 3063, 3303, 'ブルゾン', W, 0], [/blazer/i, 3061, 3312, 'テーラードジャケット', W, 0], [/giacc|jacket|giubbott|giubbin/i, 3061, 3301, 'ジャケット', W, 0],
   [/\bskirt|gonna/i, 3020, 0, 'スカート', W, 0], [/\bdress\b|abito|vestito/i, 3040, 0, 'ワンピース', W, 0],
-  [/t-?shirt|\btee\b/i, 3001, 3260, 'Tシャツ', W, 0], [/\bpolo\b/i, 3008, 3261, 'ポロシャツ', W, 0], [/sweater|pullover|jumper|maglion|\bmaglia\b|dolcevita|\bknit/i, 3004, 3266, 'ニット', W, 0],
+  [/t[- ]?shirt|\btee\b/i, 3001, 3260, 'Tシャツ', W, 0], [/\bpolo\b/i, 3008, 3261, 'ポロシャツ', W, 0], [/sweater|pullover|jumper|maglion|\bmaglia\b|dolcevita|\bknit/i, 3004, 3266, 'ニット', W, 0],
   [/overshirt/i, 3007, 3263, 'シャツ', W, 0], [/\bshirt\b|camicia|blouse|blusa/i, 3007, 3263, 'シャツ', W, 0], [/\bvest\b|gilet/i, 3009, 4201, 'ベスト', W, 0], [/tank top|canotta/i, 3011, 3269, 'タンクトップ', W, 0], [/\btop\b/i, 3010, 0, 'トップス', W, 0],
   [/\bbag\b|borsa/i, 3101, 3346, 'バッグ', B, 1],
 ];
@@ -32,6 +32,7 @@ export const gender = t => /\b(women|woman|donna|femme|ladies|womenswear|wmns|wo
 const spaced = s => String(s || '').replace(/[-_/]+/g, ' ');
 export function classify(name, url, extra, shop) {
   const prim = spaced(String(url || '').split('/').pop()) + ' ' + spaced(name), all = prim + ' ' + spaced(url) + ' ' + spaced(extra);
+  if (/bikini|swimsuit|swimwear|costume (intero|da bagno)|one piece swim|beachwear/i.test(prim)) return { no: '水着（種類表に無い）' };
   if (/bambin|\bkids?\b|junior|\bbaby\b|neonat|\bgirls?\b|\bboys?\b/i.test(all)) return { no: '子ども物' };
   const c = CAT.find(x => x[0].test(prim)) || CAT.find(x => x[0].test(all));
   if (!c) return { no: 'カテゴリが決まらない' };
