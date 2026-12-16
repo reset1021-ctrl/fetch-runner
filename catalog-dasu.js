@@ -16,9 +16,10 @@ window.ENTO = (() => {
   // 他店の値段を今の画面で見直す。自分の出品は数えない
   async function tana(sku) {
     const r = await fetch(`/r/${encodeURIComponent(sku)}/`); if (r.status === 404) return { min: 0, cnt: 0, mine: 0 }; if (r.status !== 200) return null;
-    const d = new DOMParser().parseFromString(await r.text(), 'text/html'), p = [], q = [], head = N(sku).slice(0, Math.max(8, N(sku).length - 5)); let mine = 0;
-    for (const li of d.querySelectorAll('li.product')) { const t = li.textContent.replace(/\s+/g, ' '); const m = t.match(/[¥￥]\s?([\d,]+)\s*送料込/), y = m ? +m[1].replace(/,/g, '') : 0, f = N(t).includes(N(sku)); if (!f) { if (y && N(t).includes(head) && !li.innerHTML.includes(ME)) q.push(y); continue; } if (li.innerHTML.includes(ME)) { mine++; continue; } if (y) p.push(y); }   // q：色番号などを省いて書いた、同じ品番らしい出品（12/16 GUCCI 837280AAE38 で見つけた）
-    return { min: p.length ? Math.min(...p) : 0, cnt: p.length, mine, near: q.length ? Math.min(...q) : 0 };
+    // 12/16 21:50 直し：品番のページに並んだ出品は、題名に品番が無くても全部他店として数える（前は題名に品番がある物だけで、安い他店を見落とした）
+    const d = new DOMParser().parseFromString(await r.text(), 'text/html'), p = []; let mine = 0;
+    for (const li of d.querySelectorAll('li.product')) { const t = li.querySelector('.product_img'), a = li.querySelector('.product_Buyer a'), y = t ? Number(t.getAttribute('price')) : 0; if (a && a.getAttribute('href').startsWith(ME)) { mine++; continue; } if (y) p.push(y); }
+    return { min: p.length ? Math.min(...p) : 0, cnt: p.length, mine, near: 0 };
   }
   async function one(x, cat, col) {
     const k = N(x.sku); if (x.shop === 'THEBS') return 'THEBSは出さない'; if (done().includes(k)) return 'もう出した品番'; if (!TPL[x.shop]) return '写す元の無い店';

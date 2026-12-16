@@ -5,10 +5,10 @@
 import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
-import { buymaSearch } from './kakunin.mjs';
+import { buymaSearch, V2 } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, IMAGE_OK_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, sendPlan, ordersOf, waitUntil, checkMode } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -160,7 +160,9 @@ async function main() {
 
   // 他店の最安：新しい順に1つ。今の出品→良さそうな候補の順に、持ち時間いっぱい確かめる
   const H = ['品番(正規化)', '品番', '他店最安', '件数', '最安の店', '時刻(ms)', '時刻(JST)', '色番号を省いた出品の最安'], minOf = new Map(), everMin = new Map();   // everMin：何日前でも、1回でも確かめた結果。全候補の一巡は1回で済ませ、5日ごとに最初からやり直さない
-  const put = r => { const at = num(r[5]); if (!r[0] || !at || /応答(?!404)/.test(r[4] || '')) return; { const e = everMin.get(r[0]); if (!e || e.at < at) everMin.set(r[0], { min: num(r[2]) || 0, cnt: num(r[3]) || 0, at, near: num(r[7]) }); } if (Date.now() - at > 5 * 864e5) return; const o = minOf.get(r[0]); if (!o || o.at < at) minOf.set(r[0], { min: num(r[2]) || 0, cnt: num(r[3]) || 0, at, near: num(r[7]) }); };
+  // 12/16 21:50：他店の数え方を直した（kakunin.mjs）。古い数え方の結果は、安い他店を見落としている。今の出品は全部数え直し、終わるまで値段を動かさない。候補は利益が出ると見た物だけ数え直す（直すと他店の最安は下がるだけなので、利益が無い物は無いまま）
+  const v2 = m => !!m && m.near === V2;
+  const put = r => { const at = num(r[5]); if (!r[0] || !at || /応答(?!404)/.test(r[4] || '')) return; { const e = everMin.get(r[0]); if (!e || (e.at < at && !(v2(e) && num(r[7]) !== V2)) || (num(r[7]) === V2 && !v2(e))) everMin.set(r[0], { min: num(r[2]) || 0, cnt: num(r[3]) || 0, at, near: num(r[7]) }); } if (Date.now() - at > 5 * 864e5) return; const o = minOf.get(r[0]); if (!o || (o.at < at && !(v2(o) && num(r[7]) !== V2)) || (num(r[7]) === V2 && !v2(o))) minOf.set(r[0], { min: num(r[2]) || 0, cnt: num(r[3]) || 0, at, near: num(r[7]) }); };
   (await read(LEDGER, "'最安_結果'!A2:F", false)).forEach(put); { let z = await read(OUT, "'最安'!A2:H", false); if (!z.length) z = await read(OUT, "'最安'!A2:F", false); z.forEach(put); }   // 列がまだ足りない時は前の形で読む
   // 売れ筋からの逆引き（12/15 21:59 陽貴さん「BUYMA売れ筋から逆引きは？」。11/19に決めた「人気順の上位240位に同じ品番があるか」の物差し）
   // カテゴリごとの人気順の上位3ページを1日1回読み、商品名に入っている品番をうちの品番と突き合わせる。当たった物は先に最安を確かめ、点数に3点足す。ここで失敗しても本体は止めない
@@ -176,18 +178,19 @@ async function main() {
   } catch (e) { say('売れ筋の逆引きは読めなかった（本体は続ける）：' + String(e && e.message || e).slice(0, 80)); }
   const likes = {}; for (const c of cur) { const b = N(c.brand).slice(0, 6); likes[b] = (likes[b] || 0) + c.view + c.wish * 10 + c.cart * 20; }
   const want = []; const day = 864e5, stale = (k, d) => { const m = minOf.get(k); return !m || Date.now() - m.at > d * day; };
-  for (const c of cur) if (!c.state && stale(N(c.sku), 1)) want.push({ sku: c.sku, brand: c.brand, p: 1e9 + c.cart * 100 + c.wish * 10 + c.view });
+  for (const c of cur) if (!c.state && (stale(N(c.sku), 1) || !v2(minOf.get(N(c.sku))))) want.push({ sku: c.sku, brand: c.brand, p: (v2(minOf.get(N(c.sku))) ? 1e9 : 2e9) + (c.now && c.cost && profitOf(c.now, c.cost) <= set.min ? 5e8 : 0) + c.cart * 100 + c.wish * 10 + c.view });
   for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
   let catWait = 0; for (const [k, x] of catBest) if (!haveK.has(k) && !best.has(k) && stale(k, 5)) { catWait++; want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) }); }
   // 残りの候補の全部。カタログ候補より必ず後（点数を大きく下げる）
   for (const [k, x] of allBest) if (!haveK.has(k) && !best.has(k) && !catBest.has(k) && !everMin.has(k)) want.push({ sku: x.sku, brand: x.brand, p: -1e7 + (hot.has(k) ? 1e6 : 0) + Math.min(1e5, likes[N(x.brand).slice(0, 6)] || 0) });
   // 利益が出る候補のうち、色番号を省いた出品をまだ見ていない物を、今の出品の次に見直す（12/16）。1回見れば終わり
-  let re = 0; for (const [k, x] of allBest) { const m = minOf.get(k) || everMin.get(k); if (haveK.has(k) || !m || m.near !== null || judge(x.cost, m, set, 1.2).no) continue; re++; want.push({ sku: x.sku, brand: x.brand, p: 9e8 }); } if (re) say(`色番号を省いた出品の見直し待ち ${re}件`);
+  let re = 0; for (const [k, x] of allBest) { const m = minOf.get(k) || everMin.get(k); if (haveK.has(k) || !m || v2(m) || judge(x.cost, m, set, 1.2).no) continue; re++; want.push({ sku: x.sku, brand: x.brand, p: 9e8 }); } const recount = cur.filter(c => !c.state && !v2(minOf.get(N(c.sku)))).length; say(`他店の数え直し待ち 今の出品 ${recount}件・利益が出ると見た候補 ${re}件`);
   want.sort((a, b) => b.p - a.p);
   // 候補3件につき今の出品1件の割合で混ぜる。今の出品だけを先に見ると、その間ずっと新規が0件になるため（12/15 20:14〜21:16に3回続けて起きた）
-  { const A = want.filter(w => w.p < 1e9), B = want.filter(w => w.p >= 1e9); want.length = 0; for (let i = 0, j = 0; i < A.length || j < B.length;) { for (let k = 0; k < 3 && i < A.length; k++) want.push(A[i++]); if (j < B.length) want.push(B[j++]); } }
+  // 数え直しの間は、今の出品を先に全部見る（新規は止めているので、混ぜる理由が無い）
+  if (!recount) { const A = want.filter(w => w.p < 1e9), B = want.filter(w => w.p >= 1e9); want.length = 0; for (let i = 0, j = 0; i < A.length || j < B.length;) { for (let k = 0; k < 3 && i < A.length; k++) want.push(A[i++]); if (j < B.length) want.push(B[j++]); } }
   // 反応の読み直し：7日たった出品を古い順に、最安の確認8件につき1件の割合で混ぜる
-  { const R = cur.map(c => ({ id: String(c.id), at: num((rx.get(String(c.id)) || [])[4]) || 0 })).filter(x => Date.now() - x.at > 7 * 864e5).sort((a, b) => a.at - b.at), W = want.splice(0); for (let i = 0, j = 0; i < W.length || j < R.length;) { for (let k = 0; k < 8 && i < W.length; k++) want.push(W[i++]); if (j < R.length) want.push(R[j++]); } }
+  if (!recount) { const R = cur.map(c => ({ id: String(c.id), at: num((rx.get(String(c.id)) || [])[4]) || 0 })).filter(x => Date.now() - x.at > 7 * 864e5).sort((a, b) => a.at - b.at), W = want.splice(0); for (let i = 0, j = 0; i < W.length || j < R.length;) { for (let k = 0; k < 8 && i < W.length; k++) want.push(W[i++]); if (j < R.length) want.push(R[j++]); } }
   let rbuf = [], rn = 0, rng = 0;
   const asked = new Set(), st = {}; let buf = [], n = 0, stopWhy = hotStop, err = 0;
   const flush = async () => { if (buf.length) { await append(OUT, '最安', H, buf); buf = []; } if (rbuf.length) { await append(OUT, '反応', RXH, rbuf); rbuf = []; } };
@@ -202,7 +205,7 @@ async function main() {
     }
     let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
-    if (r === 200 || r === 404) { err = 0; const m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404', near: 0 }; const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst(), m.near]; buf.push(row); put(row); n++; }
+    if (r === 200 || r === 404) { err = 0; const m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 }; const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst(), m.near]; buf.push(row); put(row); n++; }
     else if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; }
     if (buf.length >= 50) await flush(); await sleep(2500);
   }
@@ -211,26 +214,27 @@ async function main() {
   // 点数 → 上から上限まで → 今の出品と比べる
   let waitCur = 0, waitCand = 0, late = 0; const cands = [], drop = {}, HID = '色番号を省いた同じ品番らしい出品の方が安い', hid = (m, p) => m.near > 0 && p >= m.near;
   for (const c of cur) if (!c.state) {
-    const m = minOf.get(N(c.sku)); if (!m) { c.state = 'hold'; c.why = '他店の最安の確認待ち'; waitCur++; continue; }
+    const m = minOf.get(N(c.sku)); if (!v2(m)) { c.state = 'hold'; c.why = '他店の数え直し待ち'; waitCur++; continue; }
     const j = judge(c.cost, m, set, c.pub ? 1.2 : multOf(c.sku)); if (j.no && j.no.startsWith('利益が大きすぎ')) { c.state = 'hold'; c.why = j.no; continue; }
     Object.assign(c, j, { cnt: m.cnt }); if (j.no) {   // 最安は取れない。今の値段で利益が出ているなら危なくはないので、枠がいっぱいになるまでは今の値段で残す（並びは一番下）。今の値段でも利益が無ければ停止
-      const np = c.now ? profitOf(c.now, c.cost) : 0; if (np > set.min) { c.state = 'ok'; c.price = c.now; c.profit = np; c.score = -5 + (c.cart ? 2 : 0) + (c.wish ? 1 : 0); c.why = '最安が取れない（枠がいっぱいになったら入れ替え）'; late++; } else { c.state = 'stop'; c.why = '今の値段で赤字か利益1,000円以下'; } } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c) + (hot.has(N(c.sku)) ? 3 : 0) + coldPenalty(c.pub, rx.get(String(c.id))); }
+      const np = c.now ? profitOf(c.now, c.cost) : 0; if (np > set.min) { c.state = 'ok'; c.price = c.now; c.profit = np; c.score = -5 + (c.cart ? 2 : 0) + (c.wish ? 1 : 0); c.why = '最安が取れない（枠がいっぱいになったら入れ替え）'; late++; } else if (c.shop === 'Feuille_Shop' && c.cost) { c.state = 'ok'; c.price = priceOf(c.cost, null, 1.2); c.profit = profitOf(c.price, c.cost); c.score = -5; c.why = '通貨の間違いで安すぎた値段を、利益の出る値段に直す（最安ではない）'; late++; } else { c.state = 'stop'; c.why = '今の値段で赤字か利益1,000円以下'; } } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c) + (hot.has(N(c.sku)) ? 3 : 0) + coldPenalty(c.pub, rx.get(String(c.id))); }
   }
-  for (const [k, x] of best) { const m = minOf.get(k); if (!m) { waitCand++; continue; } const j = judge(x.cost, m, set, multOf(x.sku)); if (j.no) { drop[j.no] = (drop[j.no] || 0) + 1; continue; } if (hid(m, j.price)) { drop[HID] = (drop[HID] || 0) + 1; continue; } cands.push({ ...x, ...j, cnt: m.cnt, min: m.min, score: score(j.profit, j.price, m.cnt) + (hot.has(k) ? 3 : 0) }); }
+  for (const [k, x] of best) { const m = minOf.get(k); if (!v2(m)) { waitCand++; continue; } const j = judge(x.cost, m, set, multOf(x.sku)); if (j.no) { drop[j.no] = (drop[j.no] || 0) + 1; continue; } if (hid(m, j.price)) { drop[HID] = (drop[HID] || 0) + 1; continue; } cands.push({ ...x, ...j, cnt: m.cnt, min: m.min, score: score(j.profit, j.price, m.cnt) + (hot.has(k) ? 3 : 0) }); }
   if (catBest.size) {   // カタログ候補の結果（出品はしない）
-    const R = [], cn = {}; for (const [k, x] of catBest) { if (haveK.has(k)) { cn['もう出品中'] = (cn['もう出品中'] || 0) + 1; continue; } const m = minOf.get(k); if (!m) { cn['確認待ち'] = (cn['確認待ち'] || 0) + 1; continue; } const j = judge(x.cost, m, set, 1.2), w = j.no || (hid(m, j.price) && HID) || (m.min ? '最安で利益あり' : '他店なし'); cn[w] = (cn[w] || 0) + 1; if (!j.no && w !== HID) R.push([k, x.sku, x.shop, x.brand, x.label, x.col[0], j.price, x.cost, j.profit, m.cnt, m.min || '', w, x.sizes.join('/'), x.url, jst(m.at)]); }
+    const R = [], cn = {}; for (const [k, x] of catBest) { if (haveK.has(k)) { cn['もう出品中'] = (cn['もう出品中'] || 0) + 1; continue; } const m = minOf.get(k); if (!m) { cn['確認待ち'] = (cn['確認待ち'] || 0) + 1; continue; } const j = judge(x.cost, m, set, 1.2), w = j.no || (!v2(m) && '他店の数え直し待ち') || (hid(m, j.price) && HID) || (m.min ? '最安で利益あり' : '他店なし'); cn[w] = (cn[w] || 0) + 1; if (!j.no && w !== HID && v2(m)) R.push([k, x.sku, x.shop, x.brand, x.label, x.col[0], j.price, x.cost, j.profit, m.cnt, m.min || '', w, x.sizes.join('/'), x.url, jst(m.at)]); }
     catWait = cn['確認待ち'] || 0; await replaceAll(OUT, 'カタログ候補', ['品番(正規化)', '品番', '仕入れ先', 'ブランド', '種類', '色', '値段', '原価', '利益', '他店の数', '他店最安', '区分', 'サイズ', '仕入れ先URL', '確かめた時刻'], R); say('カタログ候補 ' + JSON.stringify(cn));
   }
   // 全候補の値段の結果（出品はしない。ここで失敗しても本体は止めない）。店ごとの件数と、利益が1,000円を超える物の一覧
   let allWait = 0; try {
     const R = [], by = new Map(), g = s => { if (!by.has(s)) by.set(s, [s, 0, 0, 0, 0, 0, 0, 0, 0]); return by.get(s); };
-    for (const [k, x] of allBest) { if (haveK.has(k)) continue; const b = g(x.shop), m = everMin.get(k); b[1]++; if (!m) { b[3]++; allWait++; continue; } b[2]++; const j = judge(x.cost, m, set, 1.2); if (j.no) { b[j.no.startsWith('利益が大きすぎ') ? 7 : 6]++; continue; } if (hid(m, j.price)) { b[8]++; continue; } b[m.cnt > 0 ? 4 : 5]++; R.push([k, x.sku, x.shop, x.brand, x.label, x.col[0], j.price, x.cost, j.profit, m.cnt, m.min || '', m.cnt > 0 ? '最安で利益あり' : '他店なし', catKey.has(k) ? 'あり' : 'なし', x.url, jst(m.at)]); }
+    for (const [k, x] of allBest) { if (haveK.has(k)) continue; const b = g(x.shop), m = everMin.get(k); b[1]++; if (!m) { b[3]++; allWait++; continue; } b[2]++; const j = judge(x.cost, m, set, 1.2); if (j.no) { b[j.no.startsWith('利益が大きすぎ') ? 7 : 6]++; continue; } if (!v2(m)) { b[8]++; continue; } b[m.cnt > 0 ? 4 : 5]++; R.push([k, x.sku, x.shop, x.brand, x.label, x.col[0], j.price, x.cost, j.profit, m.cnt, m.min || '', m.cnt > 0 ? '最安で利益あり' : '他店なし', catKey.has(k) ? 'あり' : 'なし', x.url, jst(m.at)]); }
     const T = [...by.values()].sort((a, b) => b[1] - a[1]), sum = T.reduce((a, r) => a.map((v, i) => i ? v + r[i] : v), ['全部', 0, 0, 0, 0, 0, 0, 0, 0]);
-    await replaceAll(OUT, '全候補の件数', ['仕入れ先', '候補（出品中を除く）', '確かめた', 'まだ', '最安で利益1,000円超', '他店なしで利益1,000円超', '利益1,000円以下', '利益が大きすぎ', '色番号を省いた出品の方が安い', '時刻'], [sum, ...T].map((r, i) => [...r, i ? '' : jst()]));
+    await replaceAll(OUT, '全候補の件数', ['仕入れ先', '候補（出品中を除く）', '確かめた', 'まだ', '最安で利益1,000円超', '他店なしで利益1,000円超', '利益1,000円以下', '利益が大きすぎ', '他店の数え直し待ち', '時刻'], [sum, ...T].map((r, i) => [...r, i ? '' : jst()]));
     await replaceAll(OUT, '全候補の値段', ['品番(正規化)', '品番', '仕入れ先', 'ブランド', '種類', '色', '値段', '原価', '利益', '他店の数', '他店最安', '区分', 'カタログ画像', '仕入れ先URL', '確かめた時刻'], R);
-    say(`全候補の値段：候補 ${sum[1]}件・確かめた ${sum[2]}件・まだ ${sum[3]}件・最安で利益1,000円超 ${sum[4]}件・他店なしで利益1,000円超 ${sum[5]}件・${HID}ので除いた ${sum[8]}件／今の出品で同じ形の物 ${cur.filter(c => c.now && hid(minOf.get(N(c.sku)) || {}, c.now)).length}件（数えるだけ）`);
+    say(`全候補の値段：候補 ${sum[1]}件・確かめた ${sum[2]}件・まだ ${sum[3]}件・最安で利益1,000円超 ${sum[4]}件・他店なしで利益1,000円超 ${sum[5]}件・他店の数え直し待ち ${sum[8]}件`);
   } catch (e) { say('全候補の件数は書けなかった（本体は続ける）：' + String(e && e.message || e).slice(0, 80)); }
   const P = plan(cur, cands, cap - wait); { const o = {}; for (const c of cur) if (c.now && c.cost && profitOf(c.now, c.cost) <= 0) { const z = o[c.shop] = o[c.shop] || [0, 0]; z[0]++; z[1] += -profitOf(c.now, c.cost); } say('今の値段で売れると赤字の出品［件数・赤字の合計円］ ' + JSON.stringify(o)); }
+  { const M = cur.filter(c => c.now && v2(minOf.get(N(c.sku)))).map(c => [c.now, minOf.get(N(c.sku))]); say(`今の出品を正しく数えた結果：確かめた ${M.length}件・うちが最安 ${M.filter(([p, m]) => m.cnt > 0 && p < m.min).length}件・他店の方が安いか同じ ${M.filter(([p, m]) => m.cnt > 0 && p >= m.min).length}件・他店なし ${M.filter(([, m]) => !m.cnt).length}件`); }
   if (process.env.KARA) { const t = {}; for (const [k, L] of [['停止', P.stop], ['変更', P.change], ['そのまま', P.same], ['判断できず', P.hold]]) for (const c of L) { const z = t[c.shop] = t[c.shop] || {}; const w = k === '変更' ? (c.price > c.now ? '値上げ' : '値下げ') : k; z[w] = (z[w] || 0) + 1; } say('計算だけ（送らない・計画の表も書かない） ' + JSON.stringify(t)); return; }
   { const un = P.stop.filter(c => c.why === '上位に入らない' && !rx.has(String(c.id))); if (un.length) { P.stop = P.stop.filter(c => !un.includes(c)); P.same.push(...un.map(c => ({ ...c, price: c.now }))); } say(`反応をまだ読んでいないので入れ替えで止めない出品 ${un.length}件・反応を読んだ出品 ${cur.filter(c => rx.has(String(c.id))).length}件`); }
   // サイズの入れ直しは、最初は3件だけ送る。BUYMAで正しいサイズに変わった物が1件でも見えたら、残りも全部送る
@@ -247,7 +251,7 @@ async function main() {
   const fresh = async (c, kind) => { const k = N(c.sku), m = minOf.get(k); if (!m || c.red || Date.now() - m.at < day || rstop) return rstop && m && Date.now() - m.at >= day ? false : true;
     let s = 0, b = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(c.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s = x.status; b = s === 200 ? await x.text() : ''; } catch { } await sleep(2500);
     if (s === 403 || s === 429) { rstop = true; return false; } if (s !== 200 && s !== 404) { rs.ng++; return false; } rs.seen++;
-    const q = s === 200 ? buymaSearch(b, c.sku, c.brand) : { min: '', cnt: 0, shop: '応答404', near: 0 }, row = [k, c.sku, q.min, q.cnt, q.shop, Date.now(), jst(), q.near]; buf.push(row); put(row);
+    const q = s === 200 ? buymaSearch(b, c.sku, c.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 }, row = [k, c.sku, q.min, q.cnt, q.shop, Date.now(), jst(), q.near]; buf.push(row); put(row);
     const j = judge(c.cost, minOf.get(k), set, kind === '新規' || !c.pub ? multOf(c.sku) : 1.2); if (j.no) { rs.drop++; return false; } if (j.price === c.price) rs.same++; else { rs.moved++; c.price = j.price; c.profit = j.profit; } return kind === '新規' || c.price !== c.now || !!c.fix; };
   let halt = ''; if (LIVE) { const z = await sendPlan({ fresh, P, cap: cap - wait, mode: LIVE, read, append, OUT, RAW, say, left, jst }); halt = z && z.halt || ''; await flush(); say(`出す直前の見直し ${rs.seen}件（変わらず ${rs.same}・値段を直した ${rs.moved}・利益が出ないので送らない ${rs.drop}・読めず送らない ${rs.ng}）`); }
   const more = !['test', 'probe'].includes(LIVE) && !halt && (waitCand + waitCur + catWait > 0 || allWait > 300) && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
