@@ -50,7 +50,7 @@ jobs:
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
           MAX_MIN: ${{ inputs.minutes || '54' }}
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
-          LIVE: ${{ inputs.live || 'yes' }}
+          LIVE: 'no'   # 12/17 5:21 陽貴さんの判断：BUYMAへの送信はMuseに寄せる。ここからは何も送らず、材料だけ作る。手で live=yes にしても送らない
           GH_TOKEN: ${{ github.token }}
       - name: 注文の確認（AIなし・公式の受注API）
         if: always()
