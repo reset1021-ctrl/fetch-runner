@@ -75,11 +75,11 @@ async function main() {
   const brandId = new Map((await read(OUT, "'ブランド'!A2:B")).map(r => [r[0], Number(r[1])]));
   const tabs = new Set((await api.spreadsheets.get({ spreadsheetId: POOL, fields: 'sheets.properties.title' })).data.sheets.map(s => s.properties.title));
   const rawState = Object.fromEntries((await read(RAW, "'状態'!A2:I")).map(r => [r[0], r]));
-  const why = {}, bump = k => { why[k] = (why[k] || 0) + 1; };
+  const gap = {}, why = {}, bump = k => { why[k] = (why[k] || 0) + 1; };
   const byUrl = new Map(), byShopSku = new Map(), best = new Map(), shopInfo = {}; let seen = 0;
   for (const s of names) {
     const detail = new Map();
-    if (cfg.shopify[s]) for (const r of await read(RAW, `'S_${s}'!A2:P`)) detail.set(r[1], { name: r[3], type: r[4] + ' ' + r[5], sizes: String(r[10] || '').split('/').filter(Boolean), stock: r[11], url: r[12], price: num(r[7]), cur: r[14], images: String(r[15] || '').split(' ').filter(Boolean), at: r[13] });
+    if (cfg.shopify[s]) for (const r of await read(RAW, `'S_${s}'!A2:P`)) detail.set(r[1], { name: r[3], type: r[4] + ' ' + r[5], sizes: String(r[10] || '').split('/').filter(Boolean), stock: r[11], url: r[12], price: num(r[8]) ?? num(r[7]), cur: r[14], images: String(r[15] || '').split(' ').filter(Boolean), at: r[13] });
     else for (const r of await read(LEDGER, `'L_${s}'!A2:M`, false)) { let z = []; try { z = JSON.parse(r[12] || '[]'); } catch { } const sizes = (Array.isArray(z) ? z : Object.keys(z)).filter(x => !(x && typeof x === 'object' && x.ok === 0)).map(x => x && typeof x === 'object' ? String(x.size || x.s || '') : String(x)).filter(Boolean); detail.set(base(r[2]), { name: r[4], type: [r[8], r[9], r[10]].join(' '), sizes, images: String(r[11] || '').split(' ').filter(Boolean) }); }
     shopInfo[s] = { n: detail.size, complete: !!cfg.shopify[s] && rawState[s] && rawState[s][1] === 'はい' && detail.size > 100 && detail.size >= (num(rawState[s][2]) || 0) * 0.95, detail };
     if (!tabs.has('P_' + s)) { bump('候補の表が無い店'); continue; }
@@ -87,6 +87,8 @@ async function main() {
       seen++; const sku = String(r[3] || '').trim(), url = r[1]; if (!url) continue;
       const d = detail.get(cfg.shopify[s] ? handle(url) : base(url)) || {};
       const it = { shop: s, sku, url, brand: r[4] || '', name: r[5] || '', price: num(r[9]) ?? num(r[8]), cur: String(r[11] || d.cur || '').trim(), stock: String(d.stock || r[13] || '').trim(), sizes: d.sizes && d.sizes.length ? d.sizes : String(r[12] || '').split('/').filter(Boolean), images: d.images || [], type: d.type || '', dname: d.name || '', isNew: !!r[17] };
+      // 値段と通貨は、店の商品リストを直接読んだ表（S_）の組をそのまま使う。前は値段と通貨を別の表から取り、Feuille_Shop のドルをカナダドルとして計算して原価が約3割低かった（12/16 19時）
+      if (d.price && d.cur && (hoursAgo(d.at) ?? 999) < 72) { const g = gap[s] = gap[s] || [0, 0, 0, '']; g[0]++; if (it.cur && it.cur !== d.cur) { g[1]++; g[3] = it.cur + '→' + d.cur; } else if (it.price && Math.abs(it.price / d.price - 1) > 0.02) g[2]++; it.price = d.price; it.cur = d.cur; }
       byUrl.set(s + '|' + base(url), it); if (N(sku)) byShopSku.set(s + '|' + N(sku), it);
       if (!N(sku)) { bump('品番が取れない'); continue; } if (N(sku).length < 6) { bump('品番が短い'); continue; }
       if (it.stock !== 'あり' || it.price === null) { bump('在庫なし・値段なし'); continue; }
@@ -102,7 +104,7 @@ async function main() {
     }
   }
   say(`仕入れ先 ${names.length}店・見た商品 ${seen}件 → 出せる形の候補 ${best.size}件（品番の重なりなし）`);
-  say('候補から外した理由 ' + JSON.stringify(why));
+  say('候補から外した理由 ' + JSON.stringify(why)); say('値段の出どころの直し［見た・通貨が違った・値段が2%超違った・通貨］ ' + JSON.stringify(gap));
   { const old = names.filter(s => cfg.shopify[s]).map(s => [s, hoursAgo((rawState[s] || [])[6])]).filter(x => x[1] === null || x[1] > 30); if (old.length) say('【注意】店の表が30時間より古い：' + old.map(x => `${x[0]} ${x[1] === null ? '不明' : Math.round(x[1]) + '時間'}`).join('・')); }
   if (best.size < 500) throw new Error('候補が少なすぎる。仕入れ先の表が壊れている疑いのため、計画を書かずに止める');
   // 候補の一覧だけを表に書いて終わる（kouho.yml から手で起動した時だけ。BUYMAへは何も送らない。12/16 カタログとの照合用）
@@ -225,7 +227,8 @@ async function main() {
     await replaceAll(OUT, '全候補の値段', ['品番(正規化)', '品番', '仕入れ先', 'ブランド', '種類', '色', '値段', '原価', '利益', '他店の数', '他店最安', '区分', 'カタログ画像', '仕入れ先URL', '確かめた時刻'], R);
     say(`全候補の値段：候補 ${sum[1]}件・確かめた ${sum[2]}件・まだ ${sum[3]}件・最安で利益1,000円超 ${sum[4]}件・他店なしで利益1,000円超 ${sum[5]}件・${HID}ので除いた ${sum[8]}件／今の出品で同じ形の物 ${cur.filter(c => c.now && hid(minOf.get(N(c.sku)) || {}, c.now)).length}件（数えるだけ）`);
   } catch (e) { say('全候補の件数は書けなかった（本体は続ける）：' + String(e && e.message || e).slice(0, 80)); }
-  const P = plan(cur, cands, cap - wait);
+  const P = plan(cur, cands, cap - wait); { const o = {}; for (const c of cur) if (c.now && c.cost && profitOf(c.now, c.cost) <= 0) { const z = o[c.shop] = o[c.shop] || [0, 0]; z[0]++; z[1] += -profitOf(c.now, c.cost); } say('今の値段で売れると赤字の出品［件数・赤字の合計円］ ' + JSON.stringify(o)); }
+  if (process.env.KARA) { const t = {}; for (const [k, L] of [['停止', P.stop], ['変更', P.change], ['そのまま', P.same], ['判断できず', P.hold]]) for (const c of L) { const z = t[c.shop] = t[c.shop] || {}; const w = k === '変更' ? (c.price > c.now ? '値上げ' : '値下げ') : k; z[w] = (z[w] || 0) + 1; } say('計算だけ（送らない・計画の表も書かない） ' + JSON.stringify(t)); return; }
   { const un = P.stop.filter(c => c.why === '上位に入らない' && !rx.has(String(c.id))); if (un.length) { P.stop = P.stop.filter(c => !un.includes(c)); P.same.push(...un.map(c => ({ ...c, price: c.now }))); } say(`反応をまだ読んでいないので入れ替えで止めない出品 ${un.length}件・反応を読んだ出品 ${cur.filter(c => rx.has(String(c.id))).length}件`); }
   // サイズの入れ直しは、最初は3件だけ送る。BUYMAで正しいサイズに変わった物が1件でも見えたら、残りも全部送る
   { const B = [...P.same, ...P.change].filter(c => c.fix && c.fix.rebuild), okIds = cur.filter(c => c.szok).map(c => String(c.id)), was = new Set((await read(OUT, "'サイズ直しの前'!A2:A", false)).map(r => String(r[0]))); if (!was.size) { await append(OUT, 'サイズ直しの前', ['直す前から正しかった商品ID'], [['印'], ...okIds.map(i => [i])]); ['印', ...okIds].forEach(i => was.add(i)); } const done = okIds.filter(i => !was.has(i)).length;   /* 直す前から正しかった物は、直った証拠に数えない */ if (!done) B.slice(3).forEach(c => { c.fix = null; }); say(`サイズに色の名前が入っている出品 ${B.length}件・正しく直った出品 ${done}件・この回に送る ${done ? B.length : Math.min(3, B.length)}件`); }

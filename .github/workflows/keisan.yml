@@ -1,0 +1,46 @@
+name: keisan
+# BUYMA 一本プログラム（12/15）。live が no の間は計画を出すだけで、BUYMAへは何も送らない。
+# 他店の最安の確認待ちが残っている間だけ、終わるたびに次の回を呼ぶ。全部済んだら止まる。
+# 一巡した後や止まった後は、日本時間 2:41 から3時間おきに自分で始まる（5:41・17:41を含む。AIは使わない）
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+  actions: write
+concurrency:
+  group: keisan
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - id: go
+        # 本体が動いている間（約40〜50分）も、10分おきに注文を確かめる（AIは使わない）
+        run: |
+          (while sleep 600; do node orders.mjs || true; done) &
+          LP=$!; RC=0
+          node --max-old-space-size=6000 ichihon.mjs || RC=$?
+          kill $LP 2>/dev/null || true
+          exit $RC
+        env:
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
+          MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
+          POOL_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
+          MAX_MIN: '8'
+          API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
+          LIVE: 'no'
+          KARA: '1'
+          GH_TOKEN: ${{ github.token }}
