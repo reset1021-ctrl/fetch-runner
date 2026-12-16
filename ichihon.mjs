@@ -206,7 +206,7 @@ async function main() {
     let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
     if (r === 200 || r === 404) { err = 0; const m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 }; const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst(), m.near]; buf.push(row); put(row); n++; }
-    else if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; }
+    else if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; } else await sleep(Math.min(90000, err * 15000));   // 混んでいる（503）時は、待つ時間を延ばしながら続ける。すぐ止めると次の回の読み込みに4分かかる
     if (buf.length >= 50) await flush(); await sleep(2500);
   }
   await flush(); useRx(); say(`反応の読み直し ${rn}件・反応がある出品（ほしいもの ${cur.filter(c => c.wish > 0).length}件・閲覧3以上 ${cur.filter(c => c.view >= 3).length}件）${rng >= 10 ? ' 続けて読めなかったので、この回は途中でやめた' : ''}`);
