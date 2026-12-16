@@ -1,16 +1,21 @@
 // BUYMA 一本プログラムの「送る」部分（2026-12-15）。LIVE が yes か test の時だけ呼ばれる。
 // 順番（陽貴さんに説明済み 12/15 19:21）：①危ない出品・仕入れ先を読めない出品の停止 → ②値段の変更 → ③空いた枠に新規 → ④枠がいっぱいなら1件止めて1件出す
 // 停止は control:'suspend' だけを使う。'delete'（戻せない）は使わない。停止が通らなければ停止は送らずに終わる。
+import fs from 'node:fs';
 import { N, buildProduct } from './ichihon-logic.mjs';
 const API = 'https://personal-shopper-api.buyma.com/api/v1/products.json', sleep = ms => new Promise(r => setTimeout(r, ms));
 export const RH = ['時刻', '区分', '商品ID', '管理番号', '品番', '値段', '応答', '受付番号・理由', '時刻(ms)'];
 // 今の出品を送り直すには中身の全部が要る（12/15 19:40 の試しで分かった。番号だけだと422）。webhookに残っている中身から組み立てる
 const KEYS = ['name', 'comments', 'brand_id', 'category_id', 'order_quantity', 'buying_area_id', 'buying_city_id', 'shipping_area_id', 'shipping_city_id', 'buying_shop_name', 'style_numbers', 'shop_urls', 'options', 'variants', 'shipping_methods', 'tags', 'duty', 'season_id', 'theme_id', 'model_id', 'colorsize_comments', 'size_unit', 'regular_price', 'reference_price', 'buyer_notes'];
+// 買付先の住所が空の出品は、停止もBUYMAに断られる（12/16 4:58から同じ2件が毎回422）。停止を送る時だけ、店名が shops.json と一致すれば店のトップの住所で埋める。商品ページの住所は作らない。一致しなければ触らない
+const ROOTS = (() => { const j = JSON.parse(fs.readFileSync(new URL('./shops.json', import.meta.url), 'utf8')), m = new Map(); for (const [k, v] of Object.entries(j.shopify || {})) if (/^https:/.test(v)) m.set(N(k), v); for (const [k, v] of Object.entries(j.sitemap || {})) if (v && /^https:/.test(v.root || '')) m.set(N(k), v.root); return m; })();
+export const fillUrls = (urls, shop) => (Array.isArray(urls) ? urls : []).map(u => u && u.url ? u : { ...u, url: ROOTS.get(N((u && u.label) || shop)) || (u && u.url) || '' });
 export function full(raw, id, control, price, fix) {
   let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; } if (!o || !o.name || !o.images || !o.images.length || !o.variants) return null;
   const p = { id: Number(id), control, price: price || o.price, available_until: String(o.available_until || '').replace(/\//g, '-').slice(0, 10) }; if (o.reference_number) p.reference_number = o.reference_number;
   if (o.variants && fix) o = { ...o, variants: fix.variants };
   for (const k of KEYS) if (o[k] !== null && o[k] !== undefined && !(Array.isArray(o[k]) && !o[k].length)) p[k] = o[k];
+  if (control === 'suspend' && p.shop_urls) p.shop_urls = fillUrls(p.shop_urls, o.buying_shop_name);
   p.images = o.images.map(x => ({ path: x.path, position: x.position })).sort((a, b) => a.position - b.position); return p;
 }
 // 注文の知らせ（order/create・order/update）も同じ窓口に届く。商品の行と混ぜると「出品が消えた」と読みちがえるので分ける
