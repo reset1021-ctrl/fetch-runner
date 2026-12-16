@@ -15,20 +15,28 @@ async function get(url) {
     return { st: r.status, body: r.status === 200 ? await r.text() : '' };
   } catch (e) { return { st: e.name === 'TimeoutError' ? 'timeout' : 'err', body: '' }; }
 }
+// 色番号などを省いて書いた、同じ品番らしい出品か（12/16 GUCCI 837280AAE38 5753 を最安と数えたが、837280AAE38 とだけ書いた安い出品があった）。
+// 続きに別の色番号が書いてある物は、色違いなので数えない
+export function shortCode(txt, code) {
+  const key = N(code), w = String(txt || '').split(/[¥￥]/)[0].normalize('NFKC').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean), least = Math.max(6, Math.ceil(key.length * 0.6));
+  for (let i = 0; i < w.length; i++) for (let j = i, t = ''; j < Math.min(w.length, i + 3); j++) { t += w[j]; if (t.length >= key.length || !key.startsWith(t)) break; if (t.length < least || !/\d/.test(t)) continue;
+    const rest = key.slice(t.length), n = w[j + 1] || ''; if (n && rest.startsWith(n)) continue; if (n && n.length === rest.length && /\d/.test(n)) continue; return true; }
+  return false;
+}
 export function buymaSearch(html, code, brand) {
-  const key = N(code); const xs = [];
+  const key = N(code); const xs = []; let near = 0;
   for (let b of html.split(/<li[^>]*class="[^"]*\bproduct\b[^"]*"/).slice(1)) {
     b = b.split(/<\/li>\s*<li[^>]*class="[^"]*\bproduct\b/)[0];
     if (b.includes('/buyer/' + MY_BUYER)) continue;
     const txt = b.replace(/<[^>]+>/g, ' ').replace(/&yen;/g, '¥').replace(/\s+/g, ' ');
-    const m = txt.match(/¥\s?([\d,]+)\s*送料込/); if (!m || !N(txt).includes(key)) continue;
+    const m = txt.match(/¥\s?([\d,]+)\s*送料込/); if (!m) continue; if (!N(txt).includes(key)) { const p = +m[1].replace(/,/g, ''); if ((!near || p < near) && brand && N(txt).includes(N(brand)) && shortCode(txt.replace(/^.*?商品情報を編集/, ''), code)) near = p; continue; }
     const same = sameProduct(txt, code, brand);
     if (!same.ok || same.reason !== '品番・ブランド一致') continue;
     const sm = b.match(/class="product_Buyer">\s*<a[^>]*>([^<]+)</);  // 12/12 product_Buyerwrap（ブランド欄）に先に当たって空になっていたのを直した
     xs.push({ p: +m[1].replace(/,/g, ''), shop: sm ? sm[1].trim() : '', same });
   }
   xs.sort((a, b) => a.p - b.p);
-  return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop, same: xs[0].same } : { min: '', cnt: 0, shop: '', same: { ok: false, reason: '競合なし' } };
+  return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop, same: xs[0].same, near } : { min: '', cnt: 0, shop: '', same: { ok: false, reason: '競合なし' }, near };
 }
 export async function kakunin(RAW, say, leftMs) {
   const q0 = await readRange(RAW, "'最安_キュー'!A2:J");
