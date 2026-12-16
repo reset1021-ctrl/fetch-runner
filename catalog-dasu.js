@@ -9,7 +9,7 @@ window.ENTO = (() => {
   const COLW = /^(nero|bianco|blu|azzurro|celeste|marrone|grigio|verde|rosso|rosa|beige|giallo|arancione|viola|lilla|oro|argento|bordeaux|fucsia|panna|avorio|multicolou?r|multicolore|fantasia|black|white|blue|brown|gr[ea]y|green|red|pink|yellow|orange|purple|gold|silver|burgundy)$/i;
   const H = () => ({ 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content });
   const open = n => new Promise((a, b) => { const q = indexedDB.open(n); q.onsuccess = () => a(q.result); q.onerror = () => b(q.error); });
-  const all = async (n, s) => { const db = await open(n), x = await new Promise((a, b) => { const q = db.transaction(s).objectStore(s).getAll(); q.onsuccess = () => a(q.result); q.onerror = () => b(q.error); }); db.close(); return x.map(v => typeof v === 'string' ? JSON.parse(v) : v).flat(); };
+  const all = async (n, s) => { const db = await open(n), x = await new Promise((a, b) => { const q = db.transaction(s).objectStore(s).getAll(); q.onsuccess = () => a(q.result); q.onerror = () => b(q.error); }); db.close(); return x.filter(Array.isArray).flat().filter(Array.isArray); };   // 記録用の行（配列でない物）は読まない
   const DONE = 'ento_catalog_dashita', done = () => { try { return JSON.parse(localStorage.getItem(DONE) || '[]'); } catch { return []; } };
   const api = async (u, body) => { const r = await fetch(u, body ? { method: 'POST', headers: H(), body: JSON.stringify(body) } : { headers: H() }), t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { } return { st: r.status, j, t }; };
   const ready = new Map(), tpl = {}; let halt = '';
