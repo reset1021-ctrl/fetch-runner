@@ -1,0 +1,36 @@
+name: gomise
+# 言われた2店と禁止3店の品を、BUYMAのカタログと照らすための数え（12/16）。手で起動する時だけ。AIなし。出品はしない
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'yomu＝店の商品リストを読む／nedan＝合った物の他店の値段を確かめる'
+        default: 'yomu'
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: node --max-old-space-size=6000 gomise.mjs
+        env:
+          MODE: ${{ inputs.mode }}
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
+          MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
+      - uses: actions/upload-artifact@v4
+        if: inputs.mode == 'yomu'
+        with:
+          name: gomise-sku
+          path: gomise-sku.txt
+          retention-days: 3
