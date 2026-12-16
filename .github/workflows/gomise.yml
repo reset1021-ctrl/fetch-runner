@@ -6,6 +6,9 @@ on:
       mode:
         description: 'yomu＝店の商品リストを読む／nedan＝合った物の他店の値段を確かめる'
         default: 'yomu'
+      mise:
+        description: '空＝3店とも／店の名前＝その店だけ'
+        default: ''
 permissions:
   contents: read
   id-token: write
@@ -26,11 +29,12 @@ jobs:
       - run: node --max-old-space-size=6000 gomise.mjs
         env:
           MODE: ${{ inputs.mode }}
+          MISE: ${{ inputs.mise }}
           OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
           MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
       - uses: actions/upload-artifact@v4
         if: inputs.mode == 'yomu'
         with:
           name: gomise-sku
-          path: gomise-sku.txt
+          path: gomise.csv
           retention-days: 3

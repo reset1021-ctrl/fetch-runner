@@ -32,7 +32,7 @@ async function yomu() {
   for (const s of ['FARFETCH', 'CETTIRE']) say(`${s}：店が読み取りを断るので読まない`);
   // 前の出品の控え（5店の分で品番がある物）も、合うかだけは照らす
   for (const r of await read(MASTER, "'正本'!C2:H")) { const u = String(r[5] || ''), w = String(r[4] || '') + ' ' + u; if (!RE5.test(w) || N(r[0]).length < 6) continue; const s = '控え:' + (/webster/i.test(w) ? 'THE_WEBSTER' : /franzese/i.test(w) ? 'MICHELE_FRANZESE' : /farfetch/i.test(w) ? 'FARFETCH' : /cettire/i.test(w) ? 'CETTIRE' : 'The_Double_F'); const k = s + N(r[0]); if (old.has(k)) continue; old.add(k); rows.push([n++, s, r[0], r[1] || '', brandId.get(N(r[1])) || 0, 0, '', '', '', '', '', String(r[3] || '').slice(0, 80), u, N(r[0])]); }
-  for (const [s, root] of Object.entries(SHOPS)) {
+  const only = String(process.env.MISE || '').split(/[,\s]+/).filter(Boolean); for (const [s, root] of Object.entries(SHOPS).filter(([k]) => !only.length || only.includes(k))) {
     const c = await get(root + '/cart.js'); let cur = ''; try { cur = JSON.parse(c.t).currency || ''; } catch { } const seen = new Set(), why = {}, bump = k => { why[k] = (why[k] || 0) + 1; }; let pages = 0, st = 0, end = false;
     for (let p = 1; p <= 100 && left() > 6 * 60000; p++) { await sleep(1500); const g = await get(`${root}/products.json?limit=250&page=${p}`); st = g.st; if (st !== 200) break; let P = []; try { P = JSON.parse(g.t).products || []; } catch { break; } pages++; if (!P.length) { end = true; break; }
       for (const x of P) { if (seen.has(x.handle)) continue; seen.add(x.handle); const av = (x.variants || []).filter(v => v.available); if (!av.length) { bump('在庫なし'); continue; }
@@ -43,7 +43,8 @@ async function yomu() {
         rows.push([n++, s, ks[0], brand, bid, col ? col[2] : 0, k1.label || '', kd, price, cur, cost ?? '', String(x.title).slice(0, 80), `${root}/products/${x.handle}`, ks.join(',')]); } }
     say(`${s}：通貨 ${cur}・${pages}ページ・商品 ${seen.size}件・最後まで読めた ${end ? 'はい' : `いいえ（応答 ${st}）`}・送料の設定 ${shops[s] || shops[s.replace(/_/g, ' ')] ? 'あり' : 'なし'} ${JSON.stringify(why)}`);
   }
-  await replaceAll(OUT, '5店の品', H, rows); fs.writeFileSync('gomise-sku.txt', rows.map(r => [r[0], r[1], r[13], r[4], r[5]].join('\t')).join('\n')); say(`書いた ${rows.length}行`);
+  await replaceAll(OUT, '5店の品', H, rows); // 5店の照合はMuseの担当（12/16）。足りない材料だけを渡す。原価は入れない
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, col = new Map(COLOR.map(z => [z[2], z[1]])); fs.writeFileSync('gomise.csv', '\ufeff' + ['店,ブランド,品番,照らす品番,色,色番号,価格,通貨,ブランド番号,種類,商品名,URL', ...rows.map(r => [r[1], r[3], r[2], r[13], col.get(r[5]) || '', r[5] || '', r[8], r[9], r[4] || '', r[6], r[11], r[12]].map(q).join(','))].join('\n')); say(`書いた ${rows.length}行`);
 }
 async function nedan() {
   const rows = new Map((await read(OUT, "'5店の品'!A2:N")).map(r => [String(r[0]), r])), hit = fs.readFileSync('gomise-hit.txt', 'utf8').trim().split('\n').map(l => l.split('\t')).filter(h => rows.has(h[0])), HM = ['番号', '店', '品番', 'ブランド', '色まで合う', 'カタログ番号', '他店の数', '他店最安', '値段', '原価', '利益', '判定', 'URL', '時刻'];
