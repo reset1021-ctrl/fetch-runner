@@ -40,7 +40,7 @@ window.ENTO = (() => {
       comment: name + base.replace(line, () => '在庫のあるサイズ：' + sizes.join('／')).replace(/Style No: [^\n]*$/, () => 'Style No: ' + x.sku), category_id: ck, brand: { id: x.bid, text: title ? title[2] : c.brand.title, phonetic: title ? title[1] : c.brand.title }, season_id: 0, theme_id: 0,
       shipping_methods: T.shipping_methods, shop_name: '', period: new Date(Date.now() + 87 * 864e5).toISOString().slice(0, 10) + 'T23:59:59+09:00', tags: [], memo: 'カタログ画像', purchase_area: T.purchase_area, shipping_area: T.shipping_area,
       colors: [{ master_id: x.colId, name: x.col }], sizes: sizes.map(n => ({ master_id: 0, name: n, details: [] })), colorsizes: [sizes.map(() => ({ selectable: 1 }))], variations_note: 'サイズ表記は仕入れ先のものです。', model_id: 0, size_unit_id: 1, price: x.price, reference_price_type: 'none', variable_price_type: 'none',
-      style_numbers: [{ number: x.sku, memo: '' }], include_duty: false, duty_type: '', capacity_amount: '2', unit_summary: '0', reference_number: `${x.shop}-${k}`, shop_urls: [{ label: x.shop, url: x.url, description: `仕入値${x.cost}円` }] };
+      style_numbers: [{ number: x.sku, memo: '' }], include_duty: false, duty_type: '', capacity_amount: '2', unit_summary: '0', reference_number: `${x.shop}-${k}`, shop_urls: [{ label: x.shop, url: x.url, description: x.cost ? `仕入値${x.cost}円` : "" }] };
     const v = await api('/rorapi/sell/products/validation', body); if (v.st < 200 || v.st > 299) return `BUYMAの検査で不合格 ${v.st} ${v.t.slice(0, 160)}`;
     ready.set(k, { x, body, at: Date.now(), other: o }); return '合格' + kind;
   }
