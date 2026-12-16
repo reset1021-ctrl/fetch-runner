@@ -25,7 +25,7 @@ export function shortCode(txt, code) {
 }
 // 12/16 21:50 直し。品番のページ（/r/品番/）には、BUYMAが同じ品番で登録されていると見た出品だけが並ぶ。前の形には穴が3つあった
 //  ①題名に品番が書いていない出品（大半）を数えていなかった ②ページの下に出る品番のせいで、一番後ろの1件だけを必ず数えていた ③「&」が &amp; のままで、DOLCE & GABBANA がいつも「他店なし」になった
-// 今は、並んだ出品のうち、ブランドが同じ物か、題名に品番がある物を全部数える。自分の出品は数えない
+// 今は、並んだ出品のうち、ブランドが同じ物か、題名に品番がある物を全部数える。品番が10文字以上なら別の商品とは重ならないので、ブランド名の書き方が違っても数える（MM6 と Maison Margiela など）。自分の出品は数えない
 export const V2 = -2;   // 「色番号を省いた出品の最安」の欄に入れる印。新しい数え方で確かめた結果だけに付く
 const dec = s => String(s || '').replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 export function sameBrand(a, b) { const x = N(dec(a).normalize('NFKC')), y = N(dec(b).normalize('NFKC')); return !!x && !!y && (x.includes(y) || y.includes(x) || (x.length >= 5 && x.slice(0, 5) === y.slice(0, 5))); }
@@ -34,7 +34,7 @@ export function buymaSearch(html, code, brand) {
   for (const b of String(html).split(/<li[^>]*class="[^"]*\bproduct\b[^"]*"/).slice(1)) {
     const tag = (b.match(/<div[^>]*class="product_img[^"]*"[^>]*>/) || [])[0]; if (!tag) continue;
     const at = k => (tag.match(new RegExp('\\s' + k + '="([^"]*)"')) || [])[1] || '', p = Number(at('price')), bu = b.match(/class="product_Buyer">\s*<a[^>]*href="\/buyer\/(\d+)[^"]*"[^>]*>([^<]+)</) || []; if (!p || bu[1] === MY_BUYER) continue;
-    const inName = N(dec(at('syo_name')).normalize('NFKC')).includes(key); if (!inName && brand && !sameBrand(at('brand_name'), brand)) continue;
+    const inName = N(dec(at('syo_name')).normalize('NFKC')).includes(key); if (!inName && brand && key.length < 10 && !sameBrand(at('brand_name'), brand)) continue;
     xs.push({ p, shop: bu[2] ? dec(bu[2]).trim() : '', same: { ok: true, reason: '品番・ブランド一致' } });
   }
   xs.sort((a, b) => a.p - b.p);
