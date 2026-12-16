@@ -78,7 +78,7 @@ async function main() {
   const gap = {}, why = {}, bump = k => { why[k] = (why[k] || 0) + 1; };
   const byUrl = new Map(), byShopSku = new Map(), best = new Map(), shopInfo = {}; let seen = 0;
   // italist の出品中の読み直し（.js）を使う。12/17 4:18に値段が表と同じ 468件／483件（97%）を確かめた。表より新しく、値段の違いが半分未満の時だけ。2割を超えて「在庫なし」なら読み違いの疑いなので使わない
-  const yomiOld = LIVE === 'yes' || process.env.KARA ? (await read(OUT, "'出品中の読み直し'!A2:H", false)).filter(x => x[0] && num(x[4]) && Date.now() - num(x[4]) < 24 * 36e5) : [], yomiOk = yomiOld.length > 50 && yomiOld.filter(x => x[2] === 'なし' && x[7] === 'あり').length <= yomiOld.length * 0.2; let yomiUse = 0;
+  const yomiOld = true ? (await read(OUT, "'出品中の読み直し'!A2:H", false)).filter(x => x[0] && num(x[4]) && Date.now() - num(x[4]) < 24 * 36e5) : [], yomiOk = yomiOld.length > 50 && yomiOld.filter(x => x[2] === 'なし' && x[7] === 'あり').length <= yomiOld.length * 0.2; let yomiUse = 0;
   for (const s of names) {
     const detail = new Map();
     if (cfg.shopify[s]) for (const r of await read(RAW, `'S_${s}'!A2:P`)) detail.set(r[1], { name: r[3], type: r[4] + ' ' + r[5], sizes: String(r[10] || '').split('/').filter(Boolean), stock: r[11], url: r[12], price: num(r[8]) ?? num(r[7]), cur: r[14], images: String(r[15] || '').split(' ').filter(Boolean), at: r[13] });
@@ -144,7 +144,7 @@ async function main() {
     if (!c.shop) { const p = String(c.ref || '').split('-')[0], q = ALIAS[p] || p; if (shopInfo[q]) c.shop = q; }   // 画面から出した物は、知らせに店の名前が入らない。管理番号の頭から店を決める（12/16 9:06 に試し出品を止めた原因）
     const info = shopInfo[c.shop]; if (!info) { c.state = 'stop'; c.why = '仕入れ先をプログラムで読めない'; continue; }   /* 12/15 19:22 陽貴さん「はい」：本番を始める時に停止（削除ではない） */
     const it = byUrl.get(c.shop + '|' + base(c.url)) || byShopSku.get(c.shop + '|' + N(c.sku)), d = cfg.shopify[c.shop] ? info.detail.get(handle(c.url)) : null;
-    const stock = (d && d.stock) || (it && it.stock) || '';
+    const stock = (d && d.stock) || (it && it.stock) || ''; c.m_stock = stock; c.m_sizes = d && d.sizes ? d.sizes.join('/') : ''; c.m_price = it && it.price !== null && it.price !== undefined ? it.price : d && d.price; c.m_cur = (it && it.cur) || (d && d.cur) || ''; c.m_at = d && d.at || '';
     if (stock === 'なし') { c.state = 'stop'; c.why = '仕入れ先で在庫なし'; continue; }
     if (!it && !d) { if (info.complete && handle(c.url)) { c.state = 'stop'; c.why = '仕入れ先から消えた'; } else { c.state = 'hold'; c.why = '仕入れ先の今の値段が取れない'; } continue; }
     const k = classify((it && it.name || '') + ' ' + (d && d.name || c.name || ''), c.url, d && d.type || it && it.type || '', c.shop);
@@ -206,7 +206,7 @@ async function main() {
   // BUYMAへ送れない間は、送る用に空けている21分も確認に使う。送れる時刻になったら確認をやめて、すぐ送る（12/16 21:45。赤字の値段の直しを、枠が空いてすぐ始めるため）
   const W = LIVE === 'yes' ? waitUntil((await read(OUT, "'送信記録'!A2:I", false)).filter(x => num(x[8]))) : { last: 0, until: 0 }, blocked = Date.now() < W.until; if (checkMode(W, blocked, Date.now()) === 'send') say('送る枠が空いて1時間以内なので、確認をとばして先に送る');
   // italist は全部を読むのに1日かかる。出品中の物だけを、BUYMAの確認と並べて商品ページの控え（.js）で読む。今は表に書いて、前の値段と合うかを比べるだけ。値段の計算にはまだ使わない（通貨が見る場所で変わる恐れがあるため。12/16 22:35）
-  let yomiEnd = false; const yomi = (async () => { const root = cfg.shopify.italist, info = shopInfo.italist; if (LIVE !== 'yes' || !root || !info) return;
+  let yomiEnd = false; const yomi = (async () => { const root = cfg.shopify.italist, info = shopInfo.italist; if (LIVE === 'test' || process.env.KARA || !root || !info) return;
     const YH = ['handle', '値段', '在庫', 'サイズ', '時刻(ms)', '応答', '表の値段', '表の在庫'], old = new Map((await read(OUT, "'出品中の読み直し'!A2:H", false)).map(x => [x[0], x])), L = cur.filter(c => c.shop === 'italist').map(c => handle(c.url)).filter(Boolean).map(h => [h, num((old.get(h) || [])[4]) || 0]).filter(x => Date.now() - x[1] > 4 * 36e5).sort((a, b) => a[1] - b[1]); let y = 0, ng = 0;
     for (const [h] of L) { if (yomiEnd || ng >= 5 || left() < 8 * 60000) break; let s = 0, j = null; try { const q = await fetch(`${root}/products/${h}.js`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }, signal: AbortSignal.timeout(20000) }); s = q.status; if (s === 200) j = JSON.parse(await q.text()); } catch { s = s || 'err'; } if (s === 403 || s === 429) break; if (s !== 200 && s !== 404) ng++; else ng = 0;
       const d = info.detail.get(h) || {}, av = j ? (j.variants || []).filter(v => v.available) : [], i = j ? (j.options || []).findIndex(o => /size/i.test(String((o && o.name) || o))) : -1;
@@ -226,7 +226,7 @@ async function main() {
     else if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; } else await sleep(Math.min(90000, err * 15000));   // 混んでいる（503）時は、待つ時間を延ばしながら続ける。すぐ止めると次の回の読み込みに4分かかる
     if (buf.length >= 50) await flush(); await sleep(2500);
   }
-  yomiEnd = true; await yomi;
+  if (LIVE === 'yes') yomiEnd = true; await yomi;
   await flush(); useRx(); say(`反応の読み直し ${rn}件・反応がある出品（ほしいもの ${cur.filter(c => c.wish > 0).length}件・閲覧3以上 ${cur.filter(c => c.view >= 3).length}件）${rng >= 10 ? ' 続けて読めなかったので、この回は途中でやめた' : ''}`);
 
   // 点数 → 上から上限まで → 今の出品と比べる
@@ -263,6 +263,17 @@ async function main() {
   const row = (kind, c, i) => [kind, i, c.id || '', c.shop, c.sku, c.brand, c.name, c.score ?? '', c.now ?? '', kind === '停止' || kind === 'そのまま' ? '' : c.price, c.cost ?? '', c.profit ?? '', c.cnt ?? '', c.view ?? '', c.wish ?? '', c.why || '', c.url || ''];
   const rows = [...P.change.map((c, i) => row('変更', c, i + 1)), ...P.add.map((c, i) => row('新規', c, i + 1)), ...P.stop.map((c, i) => row('停止', c, i + 1)), ...P.hold.map((c, i) => row('そのまま', c, i + 1))];
   await replaceAll(OUT, '計画', ['区分', '順', '商品ID', '仕入れ先', '品番', 'ブランド', '商品名', '点数', '今の値段', '新しい値段', '原価', '利益', '他店の数', '閲覧', 'ほしいもの', '理由', '仕入れ先URL'], rows);
+  // 渡す材料（12/17 5:21 陽貴さん「今の出品の全項目と、他店価格・在庫・原価の新しい確認結果」）。BUYMAへの送信はMuseの側。ここは材料を書くだけ。お客様の情報は入らない
+  if (!LIVE) {
+    const g = (x, k) => (String(x || '').match(new RegExp('"' + k + '":"?([^",}]*)')) || [])[1] || '', say2 = new Map(); for (const [k, L] of [['変更', P.change], ['停止', P.stop], ['そのまま', P.same], ['判断できない', P.hold]]) for (const c of L) say2.set(String(c.id), [k, c.price ?? '', c.why || '', c.red ? 'はい' : '', c.fix ? (c.fix.rebuild ? 'サイズの入れ直し' : '在庫の無いサイズの直し') : '']);
+    const MH = ['商品ID', '管理番号', '仕入れ先', '品番', 'ブランド', '商品名', '種類番号', '今の値段', '計算した値段', '判定', '理由', '今の値段だと赤字か利益1,000円以下', 'サイズの直し', '原価', '今の値段の利益', '計算した値段の利益', '他店最安', '他店の数', '他店を確かめた時刻', '仕入れ先の値段', '通貨', '仕入れ先の在庫', '仕入れ先の今のサイズ', '仕入れ先を見た時刻', '閲覧', 'ほしいもの', 'カート', '公開日', '出品の期限', '仕入れ先URL'];
+    const M = cur.map(c => { const m = minOf.get(N(c.sku)), x = say2.get(String(c.id)) || ['', '', '', '', ''], np = c.now && c.cost ? profitOf(c.now, c.cost) : '', cp = x[1] && c.cost ? profitOf(x[1], c.cost) : ''; return [String(c.id), c.ref || '', c.shop || '', c.sku || '', c.brand || '', c.name || '', g(c.raw, 'category_id'), c.now ?? '', x[1], x[0], x[2], x[3], x[4], c.cost ?? '', np, cp, m ? m.min || '' : '', m ? m.cnt : '', m ? jst(m.at) : '', c.m_price ?? '', c.m_cur || '', c.m_stock || '', c.m_sizes || '', c.m_at || '', c.view ?? '', c.wish ?? '', c.cart ?? '', c.pub || '', g(c.raw, 'available_until'), c.url || '']; });
+    await replaceAll(OUT, '渡す材料', MH, M);
+    const RW = cur.map(c => { const x = String(c.raw || ''); return [String(c.id), x.slice(0, 45000), x.slice(45000, 90000), jst()]; }), RH2 = ['商品ID', '出品の中身（全項目）', '続き', '書いた時刻']; await replaceAll(OUT, '渡す材料の中身', RH2, RW.slice(0, 400)); for (let i = 400; i < RW.length; i += 400) await append(OUT, '渡す材料の中身', RH2, RW.slice(i, i + 400));
+    const H24 = M.filter(x => x[18] && (hoursAgo(x[18]) ?? 99) <= 24).length, S6 = M.filter(x => x[23] && (hoursAgo(x[23]) ?? 99) <= 6).length, S24 = M.filter(x => x[23] && (hoursAgo(x[23]) ?? 99) <= 24).length;
+    say(`渡す材料を書いた ${M.length}件：他店の値段が24時間以内 ${H24}件・仕入れ先を6時間以内に見た ${S6}件・24時間以内 ${S24}件・原価あり ${M.filter(x => x[13] !== '').length}件・中身あり ${RW.filter(x => x[1]).length}件・いちばん古い他店の確認 ${M.map(x => x[18]).filter(Boolean).sort()[0] || ''}`);
+    say('渡す材料の判定 ' + JSON.stringify(M.reduce((a, x) => (a[x[9] || 'なし'] = (a[x[9] || 'なし'] || 0) + 1, a), {})));
+  }
   const sum = [['時刻', jst()], ['今の出品', cur.length], ['変更', P.change.length], ['　うち値下げ', P.change.filter(c => c.price < c.now).length], ['新規', P.add.length], ['停止', P.stop.length], ['値段そのまま', P.same.length], ['　うち最安が取れず入れ替え待ち', late], ['判断できず そのまま', P.hold.length], ['終わった後の出品数', P.top.length + P.hold.length], ['候補の最安確認待ち', waitCand], ['今の出品の最安確認待ち', waitCur], ['この回に確かめた件数', n]];
   await replaceAll(OUT, '要約', ['項目', '値'], [...sum, ...Object.entries(P.why), ...Object.entries(drop).map(([k, v]) => ['候補を見送り：' + k, v])]);
   say(`最安の確認 ${n}件（応答 ${JSON.stringify(st)}）${stopWhy}`); say('計画 ' + sum.map(x => x.join('＝')).join('・')); say('内訳 ' + JSON.stringify(P.why) + ' 見送り ' + JSON.stringify(drop));
