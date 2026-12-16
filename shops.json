@@ -1,5 +1,6 @@
 {
   "_説明": "毎日、全商品リストを取りに行く店（全店テストで「可」かつ、使う決まりの店）。止める店はここから消すだけ。",
+  "_外した店": "END（https://www.endclothing.com）：12/16に外した。1周に約5時間かかるのに、出せる候補は3件・出品中は0件だったため。戻す時は shopify に1行足すだけ",
   "shopify": {
     "italist": "https://www.italist.com",
     "ANTONIOLI": "https://antonioli.eu",
@@ -10,7 +11,6 @@
     "SIEBENTASCHEN": "https://siebentaschen.com",
     "SVRN": "https://www.svrn.com",
     "colognese": "https://www.colognese.com",
-    "END": "https://www.endclothing.com",
     "JULIAN": "https://www.julian-fashion.com",
     "Le_Lunetier_Milano": "https://lelunetiermilano.com",
     "SLAMJAM": "https://jp.slamjam.com",
