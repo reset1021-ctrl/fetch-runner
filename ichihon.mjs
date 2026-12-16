@@ -132,6 +132,7 @@ async function main() {
   const sent = new Map((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6]))) wait++; best.delete(k); }
   const sk = {}, noCost = {}, bump2 = k => { noCost[k] = (noCost[k] || 0) + 1; };
   for (const c of cur) {
+    if (!c.shop) { const p = String(c.ref || '').split('-')[0], q = ALIAS[p] || p; if (shopInfo[q]) c.shop = q; }   // 画面から出した物は、知らせに店の名前が入らない。管理番号の頭から店を決める（12/16 9:06 に試し出品を止めた原因）
     const info = shopInfo[c.shop]; if (!info) { c.state = 'stop'; c.why = '仕入れ先をプログラムで読めない'; continue; }   /* 12/15 19:22 陽貴さん「はい」：本番を始める時に停止（削除ではない） */
     const it = byUrl.get(c.shop + '|' + base(c.url)) || byShopSku.get(c.shop + '|' + N(c.sku)), d = cfg.shopify[c.shop] ? info.detail.get(handle(c.url)) : null;
     const stock = (d && d.stock) || (it && it.stock) || '';
