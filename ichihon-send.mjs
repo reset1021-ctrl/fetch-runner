@@ -47,6 +47,8 @@ export function waitUntil(log) {
   let u = Number((String(x[7]).match(/reset=(\d+)/) || [])[1]) || 0; if (u && u < 1e12) u *= 1000;
   return { last, until: u > last && u < last + 26 * 36e5 ? u + 60000 : last + 60 * 60000 };
 }
+// 確認を続けるか、先に送るか。送れない間に始まった回は、枠が空いた瞬間に送る。枠が空いてから60分以内に始まった回は、確認をとばして送る
+export const checkMode = (w, blocked, now) => w.last && now >= w.until && (blocked || now - w.until < 60 * 60000) ? 'send' : 'check';
 export function changeRoom(log, adds, l429, now = Date.now()) {
   const L = log.filter(x => Number(x[6]) === 201 && Number(x[8]) > Math.max(l429, now - 864e5)), room = 2350 - L.length;
   return Math.max(0, adds ? Math.min(1200 - L.filter(x => x[1] === '変更').length, room) : room);
