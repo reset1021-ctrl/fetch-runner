@@ -58,7 +58,7 @@ export async function sendPlan({ fresh = async () => true, P, cap, mode, read, a
   // 値段の変更だけで1日分を使い切ると新規と停止が出せなくなるので、変更は24時間で1,200件まで（前に429で断られた時より後だけを数える。12/16 1:05に断られ、4:58には送れた）
   // 新規が無い回は取っておく理由が無いので、BUYMAの上限2,500件から停止の分150件を残した残り全部を変更に使う（12/16 12:55。在庫の無いサイズの直しが翌朝まで止まっていた）
   const CHG = changeRoom(LOG, P.add.length, l429);
-  const token = async () => { const r = await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); const j = JSON.parse(await r.text()); if (j.halt) throw new Error('停止中の札が立っている'); if (!j.token) throw new Error('鍵をもらえない'); return j.token; };
+  const token = async () => { let why = ''; for (let i = 0; i < 4; i++) { if (i) await sleep(30000); let j; try { const r = await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); j = JSON.parse(await r.text()); } catch (e) { why = '窓口の返事が読めない'; continue; } if (j.halt) throw new Error('停止中の札が立っている'); if (j.token) return j.token; why = '鍵をもらえない'; } throw new Error(why + '（30秒おきに4回）'); };   // 12/16 17:58に1回の失敗で回ごと止まった
   const P0 = P.stop.length, C0 = P.change.length; let tk = await token(), halt = '', rows = []; const st = {}, t = mode === 'test';
   const flush = async () => { if (rows.length) { await append(OUT, '送信記録', RH, rows); rows = []; } };
   async function post(kind, c, product) {
