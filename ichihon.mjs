@@ -133,7 +133,7 @@ async function main() {
   const orders = ordersOf(hook);
   // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
   for (const [ref, b] of rec.bad) if (Date.now() - b.at < 7 * 864e5 && !/ブランド/.test(b.why)) for (const [k, x] of best) if (`${x.shop}-${k}` === ref) { best.delete(k); bump('前に送って失敗'); }
-  const sent = new Map((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6]))) wait++; best.delete(k); }
+  const sent = new Map((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6])) && Date.now() - num(r[8]) < 6 * 36e5) wait++; /* 止めたTHEBSの111件を「結果待ち」と数え、枠が埋まったと見て55件を止める候補にしていた（12/17 4:20）。結果は数分で届くので6時間より前は数えない */ best.delete(k); }
   const catName = new Map(CAT.flatMap(x => [[x[1], x[3]], [x[2], x[3]]]).filter(x => x[0])), catNg = {}; let catSeen = 0;   // 種類の間違いを数えるだけ（直しは送らない。12/16 22:35）
   const sk = {}, noCost = {}, bump2 = k => { noCost[k] = (noCost[k] || 0) + 1; };
   for (const c of cur) {
