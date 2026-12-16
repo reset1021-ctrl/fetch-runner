@@ -5,7 +5,7 @@
 // 決まり：画像はBUYMAのカタログだけ。店の写真は使わない。THEBSは出さない。1件でも失敗したら全部止める。同じ品番は2回出さない
 window.ENTO = (() => {
   const N = s => String(s || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, ''), sleep = ms => new Promise(r => setTimeout(r, ms)), ME = '/buyer/12885206';
-  const TPL = { BIFFI: 143081738, JULIAN: 143078871, nugnes1920: 143078867, WISE_BOUTIQUE: 143077856, Feuille_Shop: 143078918, G_and_B: 143075464, SVRN: 143078739, italist: 143078897 };   // 地域と送り方を写す元
+  const TPL = { BIFFI: 143081738, ANTONIOLI: 143078862, JULIAN: 143078871, nugnes1920: 143078867, WISE_BOUTIQUE: 143077856, Feuille_Shop: 143078918, G_and_B: 143075464, SVRN: 143078739, italist: 143078897 };   // 地域と送り方を写す元
   const COLW = /^(nero|bianco|blu|azzurro|celeste|marrone|grigio|verde|rosso|rosa|beige|giallo|arancione|viola|lilla|oro|argento|bordeaux|fucsia|panna|avorio|multicolou?r|multicolore|fantasia|black|white|blue|brown|gr[ea]y|green|red|pink|yellow|orange|purple|gold|silver|burgundy)$/i;
   const H = () => ({ 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content });
   const open = n => new Promise((a, b) => { const q = indexedDB.open(n); q.onsuccess = () => a(q.result); q.onerror = () => b(q.error); });
