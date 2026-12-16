@@ -42,12 +42,17 @@ export function waitUntil(log) {
   let u = Number((String(x[7]).match(/reset=(\d+)/) || [])[1]) || 0; if (u && u < 1e12) u *= 1000;
   return { last, until: u > last && u < last + 26 * 36e5 ? u + 60000 : last + 60 * 60000 };
 }
+export function changeRoom(log, adds, l429, now = Date.now()) {
+  const L = log.filter(x => Number(x[6]) === 201 && Number(x[8]) > Math.max(l429, now - 864e5)), room = 2350 - L.length;
+  return Math.max(0, adds ? Math.min(1200 - L.filter(x => x[1] === '変更').length, room) : room);
+}
 export async function sendPlan({ fresh = async () => true, P, cap, mode, read, append, OUT, RAW, say, left, jst }) {
   const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) return say('送信：合言葉が無い');
   // BUYMAの商品APIは24時間2,500回まで（公式の説明）。最初の1回から数え、戻る時刻は429の返事の X-Rate-Limit-Reset にある。書いてあればその時刻まで、無ければ60分あけてから試す。確認（最安など）は止めずに続ける
   const LOG = (await read(OUT, "'送信記録'!A2:I", false)).filter(x => Number(x[8])), w429 = waitUntil(LOG), l429 = w429.last; if (mode === 'yes' && Date.now() < w429.until) { say(`送信：BUYMAの1日の上限に当たっているので、この回は送らない（次に送れる見込み ${Math.round((w429.until - Date.now()) / 60000)}分後）`); return { halt: '' }; }
   // 値段の変更だけで1日分を使い切ると新規と停止が出せなくなるので、変更は24時間で1,200件まで（前に429で断られた時より後だけを数える。12/16 1:05に断られ、4:58には送れた）
-  const CHG = Math.max(0, 1200 - LOG.filter(x => x[1] === '変更' && Number(x[6]) === 201 && Number(x[8]) > Math.max(l429, Date.now() - 864e5)).length);
+  // 新規が無い回は取っておく理由が無いので、BUYMAの上限2,500件から停止の分150件を残した残り全部を変更に使う（12/16 12:55。在庫の無いサイズの直しが翌朝まで止まっていた）
+  const CHG = changeRoom(LOG, P.add.length, l429);
   const token = async () => { const r = await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) }); const j = JSON.parse(await r.text()); if (j.halt) throw new Error('停止中の札が立っている'); if (!j.token) throw new Error('鍵をもらえない'); return j.token; };
   const P0 = P.stop.length, C0 = P.change.length; let tk = await token(), halt = '', rows = []; const st = {}, t = mode === 'test';
   const flush = async () => { if (rows.length) { await append(OUT, '送信記録', RH, rows); rows = []; } };
@@ -67,8 +72,8 @@ export async function sendPlan({ fresh = async () => true, P, cap, mode, read, a
   for (const c of t ? danger.slice(0, 1) : danger) { if (!go()) break; if (await stop(c)) { n--; ng = 0; } else if (++ng >= 3 || t) { stopOk = false; break; } }
   if (!stopOk) say('送信：「停止」が通らない。削除は使わず、停止だけ取りやめた');
   // 新規を先に全部、そのあと値段の変更（反応がある出品→値段の差が大きい順）
-  const AD = t ? P.add.slice(0, 1) : P.add, heat = c => (c.wish || 0) * 10 + (c.cart || 0) * 20 + (c.view || 0), gap = c => c.now ? Math.abs(c.now - c.price) / c.now : 0;
-  const CH = (t ? P.change.slice(0, 1) : [...P.change].sort((a, b) => heat(b) - heat(a) || gap(b) - gap(a))).slice(0, CHG); let w = 0;
+  const AD = t ? P.add.slice(0, 1) : P.add, heat = c => (c.wish || 0) * 10 + (c.cart || 0) * 20 + (c.view || 0), gap = c => c.now ? Math.abs(c.now - c.price) / c.now : 0, off = c => c.fix && c.fix.off ? 1 : 0;   // 在庫の無いサイズを買える状態にしている物を、いちばん先に直す
+  const CH = (t ? P.change.slice(0, 1) : [...P.change].sort((a, b) => off(b) - off(a) || heat(b) - heat(a) || gap(b) - gap(a))).slice(0, CHG); let w = 0;
   const isRed = c => !!c.red, change = async list => { ng = 0; for (const c of list) { if (!go()) break; if (!t && !(await fresh(c, '変更'))) continue; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price, c.fix))) ng = 0; else if (++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } } };
   // 今の値段だと赤字になる出品は、新規より先に直す（1日の枠の外）。5,000件に届くまでは新規→値段、届いた後は値段→入れ替えの順（入れ替えが枠を使い切って値段が古くなるのを防ぐ）
   if (!t) await change(P.change.filter(isRed));
