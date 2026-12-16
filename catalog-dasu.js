@@ -16,9 +16,9 @@ window.ENTO = (() => {
   // 他店の値段を今の画面で見直す。自分の出品は数えない
   async function tana(sku) {
     const r = await fetch(`/r/${encodeURIComponent(sku)}/`); if (r.status === 404) return { min: 0, cnt: 0, mine: 0 }; if (r.status !== 200) return null;
-    const d = new DOMParser().parseFromString(await r.text(), 'text/html'), p = []; let mine = 0;
-    for (const li of d.querySelectorAll('li.product')) { const t = li.textContent.replace(/\s+/g, ' '); if (!N(t).includes(N(sku))) continue; if (li.innerHTML.includes(ME)) { mine++; continue; } const m = t.match(/[¥￥]\s?([\d,]+)\s*送料込/); if (m) p.push(+m[1].replace(/,/g, '')); }
-    return { min: p.length ? Math.min(...p) : 0, cnt: p.length, mine };
+    const d = new DOMParser().parseFromString(await r.text(), 'text/html'), p = [], q = [], head = N(sku).slice(0, Math.max(8, N(sku).length - 5)); let mine = 0;
+    for (const li of d.querySelectorAll('li.product')) { const t = li.textContent.replace(/\s+/g, ' '); const m = t.match(/[¥￥]\s?([\d,]+)\s*送料込/), y = m ? +m[1].replace(/,/g, '') : 0, f = N(t).includes(N(sku)); if (!f) { if (y && N(t).includes(head) && !li.innerHTML.includes(ME)) q.push(y); continue; } if (li.innerHTML.includes(ME)) { mine++; continue; } if (y) p.push(y); }   // q：色番号などを省いて書いた、同じ品番らしい出品（12/16 GUCCI 837280AAE38 で見つけた）
+    return { min: p.length ? Math.min(...p) : 0, cnt: p.length, mine, near: q.length ? Math.min(...q) : 0 };
   }
   async function one(x, cat, col) {
     const k = N(x.sku); if (x.shop === 'THEBS') return 'THEBSは出さない'; if (done().includes(k)) return 'もう出した品番'; if (!TPL[x.shop]) return '写す元の無い店';
@@ -29,7 +29,7 @@ window.ENTO = (() => {
       const nums = [i.reference_info, ...(i.style_numbers || []).map(s => s.number || s)].map(N); if (!nums.includes(k)) continue;
       const cs = i.colors.map(z => z.master_id); if (cs.length === 1 && cs[0] === x.colId) { c = i; break; } }
     if (!c) return '品番・ブランド・色が全部合うカタログが無い';
-    const o = await tana(x.sku); await sleep(1500); if (!o) return '他店の値段が読めない'; if (o.mine) return 'もう自分の出品がある'; if (o.min && x.price >= o.min) return `最安でなくなった（他店 ${o.min}円）`; if (!o.min && x.kind === '最安で利益あり') return '他店が居なくなった（並べ直す）';
+    const o = await tana(x.sku); await sleep(1500); if (!o) return '他店の値段が読めない'; if (o.mine) return 'もう自分の出品がある'; if (o.min && x.price >= o.min) return `最安でなくなった（他店 ${o.min}円）`; if (o.near && x.price >= o.near) return `色番号を省いた同じ品番らしい出品の方が安い（${o.near}円）`; if (!o.min && x.kind === '最安で利益あり') return '他店が居なくなった（並べ直す）';
     if (!tpl[x.shop]) { const r = await api('/rorapi/sell/products/' + TPL[x.shop]); if (!r.j) return '写す元が読めない'; tpl[x.shop] = r.j.data; await sleep(1000); }
     const T = tpl[x.shop], title = c.brand.title.match(/^(.*?)[（(](.*)[)）]$/), name = `${x.brand} ${x.label} ${x.col}`.slice(0, 60), sizes = [...new Set(x.sizes)];
     const bc = await api('/rorapi/item_image/bulk_create.json', { images: c.images.slice(0, 20).map((e, i) => ({ catalogImageId: e.id, index: i + 1, image_url: e.path })) }); if (!bc.j || !bc.j.images || bc.j.images.some(m => String(m.status) !== '0')) return 'カタログ画像を取り込めない ' + bc.st;
