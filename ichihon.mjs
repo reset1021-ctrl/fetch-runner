@@ -143,7 +143,7 @@ async function main() {
     const k = classify((it && it.name || '') + ' ' + (d && d.name || c.name || ''), c.url, d && d.type || it && it.type || '', c.shop);
     const price = it && it.price !== null ? it.price : d && d.price; c.cost = price ? costOf(c.shop, shops[c.shop], price, (it && it.cur) || (d && d.cur), k.duty, fx, rates) : null;
     if (c.cost === null) c.cost = c.old; if (!c.cost) { const cu = (it && it.cur) || (d && d.cur) || ''; c.state = 'hold'; c.why = '原価が分からない'; bump2(`${c.shop}：${!price ? '値段なし' : !cu ? '通貨なし' : cu !== 'JPY' && !fx[cu] ? cu + 'の為替なし' : '関税か送料'}`); continue; }
-    if (d && d.stock === 'あり' && d.sizes && d.sizes.length && (hoursAgo(d.at) ?? 999) < 72) c.fix = sizeFix(c.raw, d.sizes) || sizeRebuild(c.raw, d.sizes);
+    if (d && d.stock === 'あり' && d.sizes && d.sizes.length && (hoursAgo(d.at) ?? 999) < 72) c.fix = sizeFix(c.raw, d.sizes) || sizeRebuild(c.raw, d.sizes); if (c.shop === 'JULIAN' && d) c.szok = sizeRebuilt(c.raw, d.sizes);
     { const z = !d ? '店の表に無い' : d.stock !== 'あり' ? '在庫なし' : sizeKind(c.raw, d.sizes); sk[z] = (sk[z] || 0) + 1; }
     if (!N(c.sku) && it) c.sku = it.sku; if (!N(c.sku)) { c.state = 'hold'; c.why = '品番が分からない'; }
   }
@@ -228,7 +228,7 @@ async function main() {
   const P = plan(cur, cands, cap - wait);
   { const un = P.stop.filter(c => c.why === '上位に入らない' && !rx.has(String(c.id))); if (un.length) { P.stop = P.stop.filter(c => !un.includes(c)); P.same.push(...un.map(c => ({ ...c, price: c.now }))); } say(`反応をまだ読んでいないので入れ替えで止めない出品 ${un.length}件・反応を読んだ出品 ${cur.filter(c => rx.has(String(c.id))).length}件`); }
   // サイズの入れ直しは、最初は3件だけ送る。BUYMAで正しいサイズに変わった物が1件でも見えたら、残りも全部送る
-  { const B = [...P.same, ...P.change].filter(c => c.fix && c.fix.rebuild), done = cur.filter(c => c.shop === 'JULIAN' && sizeRebuilt(c.raw)).length; if (!done) B.slice(3).forEach(c => { c.fix = null; }); say(`サイズに色の名前が入っている出品 ${B.length}件・正しく直った出品 ${done}件・この回に送る ${done ? B.length : Math.min(3, B.length)}件`); }
+  { const B = [...P.same, ...P.change].filter(c => c.fix && c.fix.rebuild), done = cur.filter(c => c.szok).length; if (!done) B.slice(3).forEach(c => { c.fix = null; }); say(`サイズに色の名前が入っている出品 ${B.length}件・正しく直った出品 ${done}件・この回に送る ${done ? B.length : Math.min(3, B.length)}件`); }
   { const z = P.same.filter(c => c.fix); P.change.push(...z); P.same = P.same.filter(c => !c.fix); for (const c of P.change) c.red = !!(c.cost && c.now && profitOf(c.now, c.cost) <= set.min); say(`サイズごとの在庫の直し ${P.change.filter(c => c.fix).length}件（在庫なしにするサイズ ${P.change.reduce((a, c) => a + (c.fix ? c.fix.off : 0), 0)}・買付可に戻すサイズ ${P.change.reduce((a, c) => a + (c.fix ? c.fix.on : 0), 0)}）・今の値段だと赤字か利益1,000円以下 ${P.change.filter(c => c.red).length}件・14日で反応0の減点 ${cur.filter(c => coldPenalty(c.pub, rx.get(String(c.id)))).length}件`); }
   const row = (kind, c, i) => [kind, i, c.id || '', c.shop, c.sku, c.brand, c.name, c.score ?? '', c.now ?? '', kind === '停止' || kind === 'そのまま' ? '' : c.price, c.cost ?? '', c.profit ?? '', c.cnt ?? '', c.view ?? '', c.wish ?? '', c.why || '', c.url || ''];
   const rows = [...P.change.map((c, i) => row('変更', c, i + 1)), ...P.add.map((c, i) => row('新規', c, i + 1)), ...P.stop.map((c, i) => row('停止', c, i + 1)), ...P.hold.map((c, i) => row('そのまま', c, i + 1))];
