@@ -9,7 +9,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, V2 } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, IMAGE_OK_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, jstMs } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -34,7 +34,8 @@ async function readSent(must = false) {
   if (!shopNames) { try { const j = JSON.parse(fs.readFileSync('shops.json', 'utf8')); shopNames = [...Object.keys(j.shopify || {}), ...Object.keys(j.sitemap || {})]; } catch { shopNames = []; } }
   const mat = new Map(); for (const r of await read(OUT, "'渡す材料'!A2:D", false)) if (r[0] && r[3]) mat.set(String(r[0]), String(r[3]));
   const rows = await read(SENT_ID, "'Untitled'!A2:G", must);   // タブ名は Apps Script 側の作りのまま「Untitled」
-  return sentMemo = rows.filter(r => r[0]).map(r => sentRow(r, mat.get(String(r[1] || '')), shopNames));
+  const scr = (await read(SENT_ID, "'画面操作'!A2:F", false)).map(screenOpRow).filter(Boolean);   // 画面操作（停止・再開・値段変更）の記録も同じ形で足す（タブが無ければ空）。送信記録に残らない画面の操作を、関門と集計が API 送信と同じに扱えるようにする
+  return sentMemo = [...rows.filter(r => r[0]).map(r => sentRow(r, mat.get(String(r[1] || '')), shopNames)), ...scr];
 }
 const base = u => String(u || '').split(/[?#]/)[0].replace(/\/$/, '').toLowerCase(), handle = u => (String(u || '').match(/\/products\/([^?#/]+)/) || [])[1];
 const ALIAS = { 'G&B': 'G_and_B', 'BRUNA ROSSO': 'BRUNA_ROSSO', 'le Noir': 'le_Noir', 'Le Noir': 'le_Noir' };

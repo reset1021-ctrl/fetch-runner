@@ -169,6 +169,13 @@ export const sentKind = ref => { const r = String(ref || ''); return /^STOP/.tes
 // 新規の管理番号「店名-品番」から品番を取り出す。店名が候補に無い時は空（品番が分からない物は関門にかけない）
 export const sentSku = (ref, shops) => { const r = String(ref || ''), s = [...(shops || [])].sort((a, b) => b.length - a.length).find(x => x && r.startsWith(x + '-')); return s ? r.slice(s.length + 1) : ''; };
 // matSku は渡す材料から引いた品番（商品IDで引く。引けない時は空）。品番は新規の行だけに要る
+// 画面操作（停止・再開・値段変更）の記録（送信済みブックの「画面操作」タブ：商品ID・種別・時刻・誰が・値段・備考）を sentRow と同じ形に直す。対象外の種別は null（読み手で外す）。画面の操作は実物で効いているので ok・tried は true
+export function screenOpRow(r) {
+  const kind = ({ '画面停止': '停止', '画面再開': '再開', '画面値段': '変更' })[String((r || [])[1] || '').trim()];
+  if (!kind) return null;
+  const id = String((r || [])[0] || '');
+  return { kind, ref: '画面操作-' + id, id, at: jstMs((r || [])[2]), ok: true, tried: true, uid: '', price: num((r || [])[4]), sku: '' };
+}
 export function sentRow(r, matSku, shops) {
   const ref = String((r || [])[0] || ''), kind = sentKind(ref), res = String((r || [])[3] || '').trim();
   return { kind, ref, id: String((r || [])[1] || ''), at: jstMs((r || [])[2]), ok: /^(accepted|受付)/.test(res), tried: !/^未送信/.test(res), uid: (res.match(/accepted\s+(\S+)/) || [])[1] || '', price: num((r || [])[4]), sku: kind === '新規' ? (matSku || sentSku(ref, shops)) : '' };
