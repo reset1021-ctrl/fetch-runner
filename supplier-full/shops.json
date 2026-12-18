@@ -1,0 +1,170 @@
+{
+ "comment": "店別設定の正本。products_base は通貨・ロケールを固定する正規の取得起点（安全条件c）。ロケールパスが要る店は検証レポートの実測リダイレクト先を固定してある。currency は宣言値（差分では換算しない。スナップショットのメタと設定ハッシュにのみ使う）。",
+ "shops": [
+  {
+   "base_url": "https://www.italist.com",
+   "big": true,
+   "currency": "EUR",
+   "expected_reachable": 145145,
+   "expected_total": 167914,
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "italist",
+   "products_base": "https://www.italist.com",
+   "sitemap_index": "https://www.italist.com/sitemap.xml",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://antonioli.eu",
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "ANTONIOLI",
+   "products_base": "https://antonioli.eu",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://gebnegozionline.com",
+   "big": true,
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "G_and_B",
+   "products_base": "https://gebnegozionline.com",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.biffi.com",
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "BIFFI",
+   "products_base": "https://www.biffi.com",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.feuilleshop.com",
+   "currency": "EUR",
+   "currency_critical": true,
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "Feuille_Shop",
+   "products_base": "https://www.feuilleshop.com",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.julian-fashion.com",
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "JULIAN",
+   "products_base": "https://www.julian-fashion.com/it-it",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.slamjam.com",
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "SLAMJAM",
+   "products_base": "https://www.slamjam.com/en-jp",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.wiseboutique.com",
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "WISE_BOUTIQUE",
+   "products_base": "https://www.wiseboutique.com",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.lenoirboutique.com",
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "le_Noir",
+   "products_base": "https://www.lenoirboutique.com",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://nugnes1920.com",
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "nugnes1920",
+   "products_base": "https://nugnes1920.com",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.sneakersnstuff.com",
+   "currency": "EUR",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "SNS",
+   "products_base": "https://www.sneakersnstuff.com",
+   "sale_collections": [
+    "sale",
+    "outlet",
+    "clearance"
+   ],
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.brunarosso.com",
+   "currency": "EUR",
+   "currency_critical": true,
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "BRUNA_ROSSO",
+   "products_base": "https://www.brunarosso.com",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://siebentaschen.com",
+   "currency": "EUR",
+   "currency_critical": true,
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "SIEBENTASCHEN",
+   "products_base": "https://siebentaschen.com",
+   "sale_collections": [
+    "sale",
+    "outlet"
+   ],
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.svrn.com",
+   "currency": "USD",
+   "interval_sec": 1.0,
+   "mode": "every_run",
+   "name": "SVRN",
+   "products_base": "https://www.svrn.com",
+   "type": "shopify"
+  },
+  {
+   "base_url": "https://www.thebs.com",
+   "currency": null,
+   "expected_total": 78874,
+   "interval_sec": 1.0,
+   "mode": "urls_only",
+   "name": "THEBS",
+   "type": "sitemap",
+   "sitemap_index": "https://www.thebs.com/sitemap.xml",
+   "sitemap_filter": "sitemap_product",
+   "sitemap_locale": "it"
+  },
+  {
+   "base_url": "https://www.sneakerdistrict.com",
+   "currency": null,
+   "expected_total": 8025,
+   "interval_sec": 1.0,
+   "mode": "weekly",
+   "name": "SneakerDistrict",
+   "sitemap_index": "https://www.sneakerdistrict.com/sitemap.xml",
+   "type": "sitemap"
+  }
+ ]
+}

@@ -1,0 +1,145 @@
+// 第2層 (最安の値段) の GitHub Actions 形ランナー。
+// 置き場所: fetch-runner リポジトリの直下 (sheets.mjs と同じ場所)。手順は README-actions.md。
+//
+// 形 (既存 fetch-runner の作りに合わせる):
+// - 対象・結果・状態・通知は全部シートに置く (候補プールのブック、SHEET_ID は workflow の env)。
+//   第2層対象 / 第2層結果 / 第2層状態 / 第2層通知 の4タブ。
+// - 進捗は結果タブの checkedAt (時刻ms) が正本。24時間以内の品番は飛ばすので、
+//   1回で終わらなくても次の回が続きから始める (再開可能)。
+// - 公開される記録 (Actions のログ) には件数と応答の番号と理由だけを出す。
+//   値段・店名・品番などの結果はシートにだけ書く (このファイルの say() に結果を渡さない)。
+// - 鍵は持たない。認証は workflow 側の Workload Identity 連携 (sheets.mjs が既定の認証を使う)。
+//
+// 403/429 の再開ルール (第2層状態タブに持つ):
+// - 当たった日はその回で止め、状態に最終停止日を残す。その日の後の回は調べない。
+// - 翌日は自動で再開するが速度は半分 (間隔2倍)。
+// - 2日続けて当たったら「停止＝はい」にして通知タブへ1行残し、以後は調べない
+//   (人が状態タブの「停止」を「いいえ」に戻すまで)。
+// - 止まらずに対象を回り切った回があれば、連続停止日数は 0 に戻る。
+import fs from 'node:fs';
+
+const SHEET = process.env.SHEET_ID;
+const MAX_MIN = Number(process.env.MAX_MIN || 50);
+const BASE_PACE_MS = Number(process.env.PACE_MS || 2000);
+const MY_BUYER = '12885206';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+const MOCK = process.env.SHEET_BACKEND === 'mock';
+const STUB = process.env.FETCH_STUB_FILE ? JSON.parse(fs.readFileSync(process.env.FETCH_STUB_FILE, 'utf8')) : null;
+const t0 = Date.now();
+const left = () => MAX_MIN * 60000 - (Date.now() - t0);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const N = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const jst = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+const jstDate = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+const say = s => console.log(s);   // ログには件数・応答番号・理由だけ (結果は出さない)
+
+// ===== シートへの読み書き (本番はリポジトリの sheets.mjs、自己テスト時はモック) =====
+let store;
+if (MOCK) {
+  const f = process.env.MOCK_FILE;
+  store = JSON.parse(fs.readFileSync(f, 'utf8'));
+  store.save = () => fs.writeFileSync(f, JSON.stringify(store, null, 1));
+  store.readTargets = async () => store.targets;
+  store.readFresh = async () => new Map(store.results.map(r => [r[0], Number(r[9] || 0)]));
+  store.appendResults = async rows => { store.results.push(...rows); store.save(); };
+  store.readState = async () => Object.fromEntries(store.stateRows.map(r => [r[0], r[1]]));
+  store.writeState = async dict => { store.stateRows = Object.entries(dict); store.save(); };
+  store.notify = async msg => { store.notices.push([jst(), msg]); store.save(); };
+} else {
+  const { readRange, append, writeInPlace } = await import('./sheets.mjs');
+  store = {
+    readTargets: async () => (await readRange(SHEET, "'第2層対象'!A2:F")).filter(r => r[0]),
+    readFresh: async () => {
+      const a = await readRange(SHEET, "'第2層結果'!A2:A");
+      const j = await readRange(SHEET, "'第2層結果'!J2:J");
+      const m = new Map();
+      a.forEach((r, i) => { if (r[0]) m.set(String(r[0]), Number((j[i] || [])[0] || 0)); });
+      return m;
+    },
+    appendResults: async rows => append(SHEET, '第2層結果',
+      ['品番(正規化)', '品番', '店', 'ブランド', '区分', '他店最安', '他店の数', '最安の店', '応答', '時刻(ms)', '時刻(JST)'], rows),
+    readState: async () => Object.fromEntries((await readRange(SHEET, "'第2層状態'!A2:B")).filter(r => r[0]).map(r => [r[0], r[1]])),
+    writeState: async dict => writeInPlace(SHEET, '第2層状態', ['項目', '値'], Object.entries(dict)),
+    notify: async msg => append(SHEET, '第2層通知', ['時刻(JST)', '内容'], [[jst(), msg]]),
+  };
+}
+
+// ===== BUYMA 検索ページの取得と解析 (ローカル版 price-check.mjs と同じ読み方) =====
+async function get(url) {
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja,en;q=0.8' }, redirect: 'follow', signal: AbortSignal.timeout(30000) });
+    return { st: r.status, body: r.status === 200 ? await r.text() : '' };
+  } catch { return { st: 'err', body: '' }; }
+}
+function parse(html, code, brand) {
+  const key = N(code), br = N(brand); const prices = [];
+  for (let b of html.split(/<li[^>]*class="[^"]*\bproduct\b[^"]*"/).slice(1)) {
+    b = b.split(/<\/li>\s*<li[^>]*class="[^"]*\bproduct\b/)[0];
+    if (b.includes('/buyer/' + MY_BUYER)) continue;
+    const txt = b.replace(/<[^>]+>/g, ' ').replace(/&yen;/g, '¥').replace(/\s+/g, ' ');
+    const m = txt.match(/¥\s?([\d,]+)\s*送料込/); if (!m) continue;
+    const t = N(txt); if (br && !t.includes(br)) continue;
+    if (key && t.includes(key)) {
+      const sm = b.match(/<a href="\/buyer\/\d+\.html">([^<]*)<\/a>/);
+      prices.push({ p: +m[1].replace(/,/g, ''), shop: sm ? sm[1].replace(/&amp;/g, '&').trim() : '' });
+    }
+  }
+  prices.sort((a, b) => a.p - b.p);
+  return prices.length ? { min: prices[0].p, cnt: prices.length, shop: prices[0].shop } : { min: '', cnt: 0, shop: '' };
+}
+async function fetchOne(target) {
+  if (STUB) {
+    const s = STUB[N(target[1])] || STUB[N(target[0])] || { status: 200, min: '', cnt: 0, shop: '' };
+    return { st: s.status, r: { min: s.min ?? '', cnt: s.cnt ?? 0, shop: s.shop ?? '' } };
+  }
+  const g = await get(`https://www.buyma.com/r/${encodeURIComponent(target[1])}/`);
+  return { st: g.st, r: g.st === 200 ? parse(g.body, target[1], target[3]) : { min: '', cnt: 0, shop: '' } };
+}
+
+// ===== 本体 =====
+const state = await store.readState();
+if (String(state['停止'] || '') === 'はい') { say('第2層：停止のまま (2日連続の 403/429)。状態タブの「停止」を「いいえ」に戻すまで調べない'); process.exit(0); }
+const today = jstDate(), yesterday = jstDate(Date.now() - 24 * 3600e3);
+if (state['最終停止日'] === today) { say('第2層：今日はすでに 403/429 で止まっているので調べない (明日、半分の速度で自動再開)'); process.exit(0); }
+const half = state['最終停止日'] === yesterday;
+const pace = half ? BASE_PACE_MS * 2 : BASE_PACE_MS;
+say(`第2層：速度は${half ? '半分' : '通常'} (間隔 ${pace}ms)`);
+
+const targets = await store.readTargets();
+const fresh = await store.readFresh();
+const now = Date.now();
+const due = targets.filter(t => { const ts = fresh.get(String(t[0])); return !ts || now - ts > 24 * 3600e3; });
+say(`第2層：対象 ${targets.length}件のうち、24時間超/未確認 ${due.length}件`);
+
+const H_DONE = 'この回の済み件数';
+let buf = [], done = 0, stoppedAt = null; const tally = {};
+for (const t of due) {
+  if (left() < 2 * 60000) break;
+  const { st, r } = await fetchOne(t);
+  tally[st] = (tally[st] || 0) + 1;
+  if (st === 403 || st === 429) { stoppedAt = st; break; }
+  if (st === 200 || st === 404) {
+    buf.push([String(t[0]), String(t[1]), String(t[2] || ''), String(t[3] || ''), String(t[5] || ''),
+      r.min, r.cnt, r.shop, st, Date.now(), jst()]);
+    done++;
+  }
+  if (buf.length >= 50) { await store.appendResults(buf); buf = []; }
+  await sleep(pace);
+}
+if (buf.length) await store.appendResults(buf);
+
+state['最終実行(JST)'] = jst(); state[H_DONE] = String(done);
+if (stoppedAt) {
+  state['連続停止日数'] = String((state['最終停止日'] === yesterday ? Number(state['連続停止日数'] || 0) : 0) + 1);
+  state['最終停止日'] = today;
+  if (Number(state['連続停止日数']) >= 2) {
+    state['停止'] = 'はい';
+    await store.notify(`第2層：403/429 が2日続いた (最終 ${today}) ため止めたままにした。様子を見て、再開する時は状態タブの「停止」を「いいえ」に戻すこと`);
+    say('第2層：2日続けて 403/429 → 止めたままにした (通知タブに残した)');
+  } else say(`第2層：${stoppedAt} が出たのでこの回は止める (明日は半分の速度で自動再開)`);
+} else if (done >= due.length) {
+  state['連続停止日数'] = '0';   // 止まらずに回り切った → 連続カウントを戻す
+}
+state['速度モード'] = half ? '半速' : '通常';   // この回に使った速度の記録 (判定は最終停止日から行う)
+await store.writeState(state);
+say(`第2層：この回 ${done}件を調べてシートに書いた (応答の番号別 ${JSON.stringify(tally)}・対象の残り ${due.length - done}件は次の回)`);

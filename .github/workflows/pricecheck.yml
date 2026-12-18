@@ -1,0 +1,53 @@
+name: pricecheck
+# 第2層 (最安の値段) の定時実行。形は fetch.yml と同じ:
+#  時刻表 + 自分で次を呼ぶ鎖 (mode=chain の手動起動が本命。時刻表は新しいリポジトリでは飛ぶことがある)。
+#  進捗はシート (第2層結果の checkedAt) に残るので、1回で終わらなくても次の回が続きから始める。
+#  認証は Workload Identity 連携 (鍵ファイルなし)。シートIDは env (fetch.yml と同じブック)。
+#  ログに出るのは件数・応答番号・理由だけ (ランナー側の作りで結果は出さない)。
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'chain (鎖で毎時まわす) か run (1回だけ) か'
+        default: 'chain'
+permissions:
+  contents: read
+  id-token: write
+  actions: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    concurrency:
+      group: pricecheck
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: node pricecheck-actions.mjs
+        env:
+          SHEET_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          MAX_MIN: '50'
+  next:
+    needs: run
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'chain'
+    concurrency:
+      group: pricecheck-chain
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 60
+          gh workflow run pricecheck.yml -R "$GITHUB_REPOSITORY" -f mode=chain
+          echo "次の回を呼んだ ($(TZ=Asia/Tokyo date '+%m/%d %H:%M'))"

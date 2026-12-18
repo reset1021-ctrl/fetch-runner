@@ -1,0 +1,51 @@
+name: supplier-full
+# 仕入れ側「毎回全件取り直し＋差分」方式の定時実行（移行準備・このファイルはまだ有効化しない）。
+# 形は既存 fetch.yml と同じ：Workload Identity 連携（鍵なし）→ サービスアカウントで
+# Google Drive（状態の正本）とスプレッドシート（日報・緊急）へ書く。
+# リポジトリに置くのは取りに行く手順だけ。取得結果・値段は Drive とシートにだけ送り、
+# ログには段階マーカーしか出さない（actions_entry.py の marker() が唯一の出力）。
+# 再開の考え方：1巡＝巡回番号（状態フォルダの cycle_state.json で管理）。
+# 店ごとに終わるたび Drive へ戻すので、ジョブが途中で止まっても次の
+# 定時実行が現在の巡回の未完了の店から続け、1巡が終われば次の巡回が始まる。
+# concurrency: 同じグループは同時に1つだけ走り、後の回は待つ（止めない）。
+#   ただし GitHub の仕様で待ち行列に残るのは1回分だけ（さらに次の回が来ると
+#   古い待ちは落とされる）。再開可能に作ってあるので実害はない。
+on:
+  schedule:
+    - cron: '17 */2 * * *'   # 2時間おき（GitHub の都合で遅れる・飛ぶことがある前提で再開可能に作ってある）
+  workflow_dispatch:
+    inputs:
+      shops:
+        description: '店名をカンマ区切り（空なら現在の巡回でまだ終わっていない店ぜんぶ）'
+        default: ''
+      budget_min:
+        description: 'この回で使う分数の上限'
+        default: '150'
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: supplier-full
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 175
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet -r supplier-full/requirements.txt
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: python supplier-full/actions_entry.py --root "$GITHUB_WORKSPACE/supplier-full/state" --budget-min "${{ inputs.budget_min || '150' }}" ${{ inputs.shops && format('--shops "{0}"', inputs.shops) || '' }}
+        env:
+          # ID は鍵ではないので repo の Variables から平文で受ける（既存ワークフローのシートIDと同じ扱い）。
+          # 鍵・トークンは置かない（認証は上の Workload Identity 連携）。
+          SUPPLIER_FULL_STATE_FOLDER_ID: ${{ vars.SUPPLIER_FULL_STATE_FOLDER_ID }}
+          SUPPLIER_FULL_SHEET_ID: ${{ vars.SUPPLIER_FULL_SHEET_ID }}
+          # 注文一覧シート（心拍の読み取り専用。日報の1行に注文見張りの最終成功を載せる）
+          SUPPLIER_FULL_ORDER_SHEET_ID: ${{ vars.SUPPLIER_FULL_ORDER_SHEET_ID }}
