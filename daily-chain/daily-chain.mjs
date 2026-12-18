@@ -120,6 +120,12 @@ async function main() {
         : spawnSync(spec.file, spec.args, { encoding: 'utf8', timeout: st.timeoutMs, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...(spec.env || {}) } });
       out = (r.stdout || '') + (r.stderr || '');
       process.stdout.write(out.split('\n').filter(l => l.startsWith('ALERT:')).map(l => l + '\n').join(''));
+      // 失敗した段は、原因の実物（標準エラー・終了直前の出力）をログへ残す。
+      // ALERT 行だけでは「何が起きたか」が分からず、修理が手探りになるため。
+      if (r.error || (r.status !== null && !st.ok.includes(r.status))) {
+        const tail = out.split('\n').slice(-40).join('\n');
+        process.stdout.write(`--- 段の出力（末尾40行）ここから ---\n${tail}\n--- 段の出力 ここまで ---\n`);
+      }
       if (r.error) { code = -1; note = `起動失敗または時間切れ: ${String(r.error.message || r.error).slice(0, 120)}`; }
       else code = r.status;
     } catch (e) { code = -1; note = String(e && e.message || e).slice(0, 120); }

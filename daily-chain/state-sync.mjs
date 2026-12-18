@@ -16,7 +16,10 @@ import path from 'node:path';
 // [チェーン内の相対パス, Drive 上のファイル名]
 export const STATE_FILES = [
   ['count-diff/results/latest.json', 'count-diff__results__latest.json'],
-  ['count-diff/results/history.jsonl', 'count-diff__results__history.jsonl'],
+  // compare の履歴は count-diff/history.jsonl（results/ の中ではない）。
+  // 段2〜4の歯止めがこの履歴の前回成功行を読むため、同期しないと毎回
+  // リポジトリ同梱の古い1行と比べる形になる（2026-12-19 修理で是正）。
+  ['count-diff/history.jsonl', 'count-diff__history.jsonl'],
   ['count-diff/listed-rebuild-results/latest.json', 'count-diff__listed-rebuild-results__latest.json'],
   ['count-diff/listed-rebuild-results/history.jsonl', 'count-diff__listed-rebuild-results__history.jsonl'],
   ['count-diff/realign-results/latest.json', 'count-diff__realign-results__latest.json'],
@@ -53,15 +56,26 @@ for (const [rel, name] of STATE_FILES) {
     const id = await findId(name);
     if (!id) { skipped++; continue; }   // 初回は Drive 側に無いのが正常（その段の初回実行で作られる）
     const res = await drive.files.get({ fileId: id, alt: 'media' }, { responseType: 'arraybuffer' });
+    const buf = Buffer.from(res.data);
+    // 空の状態ファイルで段を壊さない（fail-closed）：空なら写さず、段側の
+    // 既定（初回扱い）に任せる。
+    if (buf.length === 0) { console.log(`state-sync download: ${name} は空のため写しません`); skipped++; continue; }
     fs.mkdirSync(path.dirname(local), { recursive: true });
-    fs.writeFileSync(local, Buffer.from(res.data));
+    fs.writeFileSync(local, buf);
     moved++;
   } else {
     if (!fs.existsSync(local)) { skipped++; continue; }
     const media = { mimeType: 'application/octet-stream', body: fs.createReadStream(local) };
     const id = await findId(name);
     if (id) await drive.files.update({ fileId: id, media });
-    else await drive.files.create({ requestBody: { name, parents: [folder] }, media, fields: 'id' });
+    else {
+      // サービスアカウントは新規ファイルを作れない（容量を持たないため
+      // 403 storageQuotaExceeded）。状態ファイルは先に利用者アカウントで
+      // フォルダへ用意（種まき）しておき、ここでは更新だけが正常経路。
+      // 無い場合は理由を明示して止める（無言で欠けたまま進めない）。
+      console.error(`state-sync upload: ${name} が Drive 側にありません。サービスアカウントは新規作成できないため、先に種まき（利用者アカウントでのアップロード）が必要です`);
+      process.exit(1);
+    }
     moved++;
   }
 }
