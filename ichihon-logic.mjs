@@ -161,3 +161,15 @@ export const coldPenalty = (pub, rx, now = Date.now()) => { const h = hoursAgo(S
 // BUYMAで非承認になった18件のうち、品番が分からない12件の代わりの除外（12/16）。同じブランド・種類・色の物は新しく出さない。色が空の物は色を問わない
 const NGX = [['RICKOWENS', /帽子|キャップ|ハット/, 'グレー'], ['RICKOWENS', /トートバッグ/, 'グレー'], ['RICKOWENS', /スニーカー/, 'グリーン'], ['COLMAR', /ジャケット|ブルゾン/, 'ベージュ'], ['FABIANAFILIPPI', /ジャケット|ブルゾン/, ''], ['PARAJUMPERS', /ジャケット|ブルゾン/, ''], ['MOORER', /ジャケット|ブルゾン/, 'グリーン'], ['PAULSHARK', /ジャケット|ブルゾン/, ''], ['SEALUP', /ジャケット|ブルゾン/, 'グリーン']];
 export const ngLike = (brand, label, col) => NGX.some(x => N(brand).includes(x[0]) && x[1].test(label) && (!x[2] || x[2] === col));
+// 送信済みブック（Apps Script の autoQueueSend 経路の送信記録）の行を、ichihon の送信記録と同じ物差しで読める形に直す（2026-12-19。送る道の一本化に合わせ、計画の関門が両方の記録を見るため）
+// ブックの列は［管理番号, 商品ID, 送信日時, 送信結果, 送信価格, 確認日時, 状態］で、ichihon の送信記録（9列）とは形が違う。区分の列は無いが、管理番号の頭で分かる：
+// STOP…＝停止／PRICE・FIX…・SIZE…＝変更／RESTART…＝再開／それ以外（店名-品番）＝新規。応答コードとms時刻は無いので、応答は「受け付けられたか」だけ、時刻は送信日時（日本時間の文字列）から作る近似値になる
+export const jstMs = s => { const m = String(s || '').match(/(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 9, +m[5]) : 0; };
+export const sentKind = ref => { const r = String(ref || ''); return /^STOP/.test(r) ? '停止' : /^RESTART/.test(r) ? '再開' : /^(PRICE|FIX|SIZE|TEST)/.test(r) ? '変更' : '新規'; };
+// 新規の管理番号「店名-品番」から品番を取り出す。店名が候補に無い時は空（品番が分からない物は関門にかけない）
+export const sentSku = (ref, shops) => { const r = String(ref || ''), s = [...(shops || [])].sort((a, b) => b.length - a.length).find(x => x && r.startsWith(x + '-')); return s ? r.slice(s.length + 1) : ''; };
+// matSku は渡す材料から引いた品番（商品IDで引く。引けない時は空）。品番は新規の行だけに要る
+export function sentRow(r, matSku, shops) {
+  const ref = String((r || [])[0] || ''), kind = sentKind(ref), res = String((r || [])[3] || '').trim();
+  return { kind, ref, id: String((r || [])[1] || ''), at: jstMs((r || [])[2]), ok: /^(accepted|受付)/.test(res), tried: !/^未送信/.test(res), uid: (res.match(/accepted\s+(\S+)/) || [])[1] || '', price: num((r || [])[4]), sku: kind === '新規' ? (matSku || sentSku(ref, shops)) : '' };
+}

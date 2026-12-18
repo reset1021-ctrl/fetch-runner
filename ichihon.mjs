@@ -1,6 +1,7 @@
 // BUYMA 一本プログラム（2026-12-15 陽貴さん「一本のプログラムにする」「仕入れ先が全部出て、点数をつけて、上から5000件。今の出品と照らして 変更・新規・停止 の3つに分ける」）
 // 流れ：仕入れ先の全商品 → 原価 → BUYMAの他店最安 → 点数 → 上から5,000件 → 今の出品と比べて3つに分ける
-// LIVE が空か no の間は計画を出すだけで、BUYMAへは何も送らない。test＝停止・変更・新規を1件ずつ、yes＝本番（どちらも陽貴さんの「はい」の後だけ）。
+// 送る道は Apps Script の autoQueueSend だけ（2026-12-19に一本化）。ichihon は計画を作るだけ：LIVE が空か no の間は計画を出すだけで、BUYMAへは何も送らない。
+// LIVE を yes・test・probe に変えるのは、陽貴さんの明示の「はい」が要る変更。はいが無いまま変えると、Apps Script 経路と二重に送る事故になる。計画の関門は送信済みブック（Apps Script 経路の記録）も読む形にしたが、送信そのものの一本化が前提。
 // 決まり：BUYMAは1件2.5秒あける／403・429はすぐ止める（迂回しない）。公開される記録には件数だけを出す。
 import fs from 'node:fs';
 import { google } from 'googleapis';
@@ -8,7 +9,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, V2 } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, IMAGE_OK_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, jstMs } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -24,12 +25,23 @@ async function read(id, range, must = true) {
 let hookMemo = null;
 const ORD = '1et6MQyCe41WwstAKl7kPaHuiarUKOMEYNUGxii701VQ';   // 見回り係が読む小さい注文一覧
 async function readHook(must) { if (hookMemo) return hookMemo; const all = []; for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`, i > 2 ? false : must); all.push(...x); if (x.length < 3900) break; } return hookMemo = all; }
+// 送信済みブック（Apps Script の autoQueueSend 経路の送信記録）も読む。材料表の「送信記録」は ichihon 経路の記録で、別の表。列の形が違うので sentRow で同じ形に直して使う（2026-12-19）
+// 品番は渡す材料（商品ID→品番）で補い、引けない新規だけ管理番号「店名-品番」から取り出す。区分・応答コード・ms時刻はブックに無いので、区分は管理番号の頭から、時刻は送信日時から作る（sentRow の注記を見よ）
+const SENT_ID = '1VWgJyYhFYTujk2V-TWvGyOFD574UjualJUHBFs2V3nI';
+let sentMemo = null, shopNames = null;
+async function readSent(must = false) {
+  if (sentMemo) return sentMemo;
+  if (!shopNames) { try { const j = JSON.parse(fs.readFileSync('shops.json', 'utf8')); shopNames = [...Object.keys(j.shopify || {}), ...Object.keys(j.sitemap || {})]; } catch { shopNames = []; } }
+  const mat = new Map(); for (const r of await read(OUT, "'渡す材料'!A2:D", false)) if (r[0] && r[3]) mat.set(String(r[0]), String(r[3]));
+  const rows = await read(SENT_ID, "'Untitled'!A2:G", must);   // タブ名は Apps Script 側の作りのまま「Untitled」
+  return sentMemo = rows.filter(r => r[0]).map(r => sentRow(r, mat.get(String(r[1] || '')), shopNames));
+}
 const base = u => String(u || '').split(/[?#]/)[0].replace(/\/$/, '').toLowerCase(), handle = u => (String(u || '').match(/\/products\/([^?#/]+)/) || [])[1];
 const ALIAS = { 'G&B': 'G_and_B', 'BRUNA ROSSO': 'BRUNA_ROSSO', 'le Noir': 'le_Noir', 'Le Noir': 'le_Noir' };
 
 // 送った物がBUYMAで本当に反映されたかを、件数だけ出す（受け付け＝反映ではないため）
 async function check() {
-  const hook = await readHook(true), sent = (await read(OUT, "'送信記録'!A2:I")).filter(r => /^20/.test(String(r[6]))), n = {}, bump = k => { n[k] = (n[k] || 0) + 1; };
+  const hook = await readHook(true), sent = [...(await read(OUT, "'送信記録'!A2:I")).filter(r => /^20/.test(String(r[6]))), ...(await readSent(false)).filter(s => s.ok).map(s => ['', s.kind, s.id, s.ref, s.sku, s.price, '201', s.uid, s.at])], n = {}, bump = k => { n[k] = (n[k] || 0) + 1; };   // 送信済み集計は Apps Script 経路の分も数える（応答コードが無いので、受け付けられた物を 201 扱いで足す）
   for (const r of sent) { const at = num(r[8]) - 60000, hit = hook.filter(h => Date.parse(h[0]) > at && ((r[2] && String(h[4] || '').replace(/\.0$/, '') === String(r[2])) || (r[3] && h[3] === r[3]) || (r[7] && h[2] === r[7]))).pop();
     const price = hit && Number((String(hit[6]).match(/"price":(\d+)/) || [])[1]); bump(r[1] + '：' + (!hit ? '結果待ち' : /"errors"/.test(hit[6] || '') && !hit[5] ? '失敗 ' + ((String(hit[6]).match(/\["([^"]{1,60})"/) || [])[1] || '') : hit[5] + (r[1] === '変更' ? (price === num(r[5]) ? '・値段も一致' : '・値段が違う') : ''))); }
   say('送った物の結果 ' + JSON.stringify(n));
@@ -41,6 +53,7 @@ async function tameshi(x, set) {
   if (!imgs.length || imgs.some(u => !u.startsWith('https://cdn-catalog-images.buyma.com/item/'))) return say('試し：カタログ以外の画像が混ざっているので出さない');
   if ((await read(OUT, "'試し出品'!A2:C", false)).some(r => r[1] === '送信')) return say('試し：もう1件送っているので出さない');
   if ((await read(OUT, "'送信記録'!A2:I", false)).some(r => r[1] === '新規' && N(r[4]) === N(x.sku))) return say('試し：同じ品番を前に送っているので出さない');
+  if ((await readSent(false)).some(s => s.kind === '新規' && s.tried && N(s.sku) === N(x.sku))) return say('試し：同じ品番を前に送っているので出さない（送信済みブック）');   // Apps Script 経路で送った物も二重送信の関門にかける（「未送信」の行は送っていないので除く）
   const r = await fetch(`https://www.buyma.com/r/${encodeURIComponent(x.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) });
   if (r.status !== 200) return say(`試し：最安が読めない（${r.status}）ので出さない`);
   const m = buymaSearch(await r.text(), x.sku, x.brand); if (!m.min) return say('試し：他店の値段が取れないので出さない');
@@ -128,7 +141,7 @@ async function main() {
   const ngNew = hook.filter(h => h[4] && h[5] && !/^(public|buyer_suspended|in_review|draft|deleted|expired|sold_out)$/.test(h[5]) && Date.now() - Date.parse(h[0]) < 864e5).map(h => h[5]);
   const rec = reconcile(cur, hook); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
   // 停止を送って受け付けられたのに、BUYMAからの結果がまだ届いていない出品は、この回では触らない（値段の変更で公開に戻すのを防ぐ。12/16 7:45）
-  { const lastSend = new Map(); for (const r of await read(OUT, "'送信記録'!A2:I", false)) if (r[2] && /^20[01]$/.test(String(r[6]))) lastSend.set(String(r[2]), r[1]); const n0 = cur.length; cur = cur.filter(c => lastSend.get(String(c.id)) !== '停止' || rec.bad.has(c.ref)); if (cur.length < n0) say(`最後に停止を送ったので触らない出品 ${n0 - cur.length}件`); }
+  { const lastSend = new Map(), timed = []; for (const r of await read(OUT, "'送信記録'!A2:I", false)) if (r[2] && /^20[01]$/.test(String(r[6]))) timed.push([num(r[8]) || jstMs(r[0]), String(r[2]), r[1]]); for (const s of await readSent(false)) if (s.ok && s.id) timed.push([s.at, s.id, s.kind]); timed.sort((a, b) => a[0] - b[0]); for (const [, id, kind] of timed) lastSend.set(id, kind); const n0 = cur.length; cur = cur.filter(c => lastSend.get(String(c.id)) !== '停止' || rec.bad.has(c.ref)); if (cur.length < n0) say(`最後に停止を送ったので触らない出品 ${n0 - cur.length}件`); }   // 「最後に送った物」は両経路の記録を時刻順に並べて決める。Apps Script 経路で停止した物も触らないし、再開した物は触ってよい
   say(`BUYMAからの結果を反映：増えた ${rec.add}・減った ${rec.del}・値段が変わった ${rec.upd} → 今の出品 ${cur.length}件`);
   // 反応（閲覧・ほしいもの）：公開の商品ページから読み直した新しい数字を使う（12/15 22:18 陽貴さん「進めて」）
   const RXH = ['商品ID', '閲覧', 'ほしいもの', 'カート', '時刻(ms)'], rx = new Map(), putRx = x => { const o = rx.get(String(x[0])); if (x[0] && num(x[4]) && (!o || num(o[4]) <= num(x[4]))) rx.set(String(x[0]), x); };
@@ -137,7 +150,8 @@ async function main() {
   const orders = ordersOf(hook);
   // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
   for (const [ref, b] of rec.bad) if (Date.now() - b.at < 7 * 864e5 && !/ブランド/.test(b.why)) for (const [k, x] of best) if (`${x.shop}-${k}` === ref) { best.delete(k); bump('前に送って失敗'); }
-  const sent = new Map((await read(OUT, "'送信記録'!A2:I", false)).filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6])) && Date.now() - num(r[8]) < 6 * 36e5) wait++; /* 止めたTHEBSの111件を「結果待ち」と数え、枠が埋まったと見て55件を止める候補にしていた（12/17 4:20）。結果は数分で届くので6時間より前は数えない */ best.delete(k); }
+  // Apps Script 経路で送った新規も結果待ちに数え、候補から外す（両経路の行を時刻順に並べ、同じ品番は新しい方を残す）
+  const sent = new Map([...(await read(OUT, "'送信記録'!A2:I", false)), ...(await readSent(false)).filter(s => s.kind === '新規' && s.tried).map(s => ['', '新規', s.id, s.ref, s.sku, s.price, s.ok ? '201' : '422', s.uid, s.at])].filter(r => r[1] === '新規' && Date.now() - num(r[8]) < 2 * 864e5).sort((a, b) => num(a[8]) - num(b[8])).map(r => [N(r[4]), r])); let wait = 0; const haveK = new Set(cur.map(c => N(c.sku))); for (const [k, r] of sent) { if (!haveK.has(k) && /^20/.test(String(r[6])) && Date.now() - num(r[8]) < 6 * 36e5) wait++; /* 止めたTHEBSの111件を「結果待ち」と数え、枠が埋まったと見て55件を止める候補にしていた（12/17 4:20）。結果は数分で届くので6時間より前は数えない */ best.delete(k); }
   const catName = new Map(CAT.flatMap(x => [[x[1], x[3]], [x[2], x[3]]]).filter(x => x[0])), catNg = {}; let catSeen = 0;   // 種類の間違いを数えるだけ（直しは送らない。12/16 22:35）
   const sk = {}, noCost = {}, bump2 = k => { noCost[k] = (noCost[k] || 0) + 1; };
   for (const c of cur) {
