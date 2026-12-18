@@ -8,7 +8,7 @@ import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, V2 } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, IMAGE_OK_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
-import { reconcile, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
+import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
 import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, jstMs } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
@@ -141,7 +141,10 @@ async function main() {
   const ngNew = hook.filter(h => h[4] && h[5] && !/^(public|buyer_suspended|in_review|draft|deleted|expired|sold_out)$/.test(h[5]) && Date.now() - Date.parse(h[0]) < 864e5).map(h => h[5]);
   const rec = reconcile(cur, hook); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
   // 停止を送って受け付けられたのに、BUYMAからの結果がまだ届いていない出品は、この回では触らない（値段の変更で公開に戻すのを防ぐ。12/16 7:45）
-  { const lastSend = new Map(), timed = []; for (const r of await read(OUT, "'送信記録'!A2:I", false)) if (r[2] && /^20[01]$/.test(String(r[6]))) timed.push([num(r[8]) || jstMs(r[0]), String(r[2]), r[1]]); for (const s of await readSent(false)) if (s.ok && s.id) timed.push([s.at, s.id, s.kind]); timed.sort((a, b) => a[0] - b[0]); for (const [, id, kind] of timed) lastSend.set(id, kind); const n0 = cur.length; cur = cur.filter(c => lastSend.get(String(c.id)) !== '停止' || rec.bad.has(c.ref)); if (cur.length < n0) say(`最後に停止を送ったので触らない出品 ${n0 - cur.length}件`); }   // 「最後に送った物」は両経路の記録を時刻順に並べて決める。Apps Script 経路で停止した物も触らないし、再開した物は触ってよい
+  { const lastSend = new Map(), lastStopAt = new Map(), timed = []; for (const r of await read(OUT, "'送信記録'!A2:I", false)) if (r[2] && /^20[01]$/.test(String(r[6]))) timed.push([num(r[8]) || jstMs(r[0]), String(r[2]), r[1]]); for (const s of await readSent(false)) if (s.ok && s.id) timed.push([s.at, s.id, s.kind]); timed.sort((a, b) => a[0] - b[0]); for (const [at, id, kind] of timed) { lastSend.set(id, kind); if (kind === '停止') lastStopAt.set(id, at); }
+    // 今の一覧（実物）で出品中の物は、送信記録が停止でも外さない（2026-12-19。画面で公開へ戻した物が、送信記録だけを見て材料表から消える取り合いの直し。判定の本体は stopGate）。一覧が読めない・極端に少ない時はこの関門には使わず、知らせの時刻による守り（stopGate の2つ目）に任せる
+    const listedNow = new Set(); try { const lr = await read(OUT, "'今の一覧'!A2:I", false); if (lr.length >= 1000) for (const r of lr) if (r[0] && r[7] === '出品中') listedNow.add(String(r[0]).replace(/\.0$/, '')); else if (lr.length) say(`今の一覧が ${lr.length}行しかないので、実物で守る関門は使わない`); } catch { say('今の一覧が読めないので、実物で守る関門は使わない'); }
+    const g = stopGate(cur, lastSend, lastStopAt, rec.bad, listedNow, rec.live); cur = g.keep; if (g.drop.length) say(`最後に停止を送ったので触らない出品 ${g.drop.length}件`); if (g.savedListed.length || g.savedRestored.length) say(`停止を送ったが実物は出品中なので残した出品 ${g.savedListed.length + g.savedRestored.length}件（今の一覧 ${g.savedListed.length}件・停止より後の公開の知らせ ${g.savedRestored.length}件）`); }   // 「最後に送った物」は両経路の記録を時刻順に並べて決める。Apps Script 経路で停止した物も触らないし、再開した物は触ってよい
   say(`BUYMAからの結果を反映：増えた ${rec.add}・減った ${rec.del}・値段が変わった ${rec.upd} → 今の出品 ${cur.length}件`);
   // 反応（閲覧・ほしいもの）：公開の商品ページから読み直した新しい数字を使う（12/15 22:18 陽貴さん「進めて」）
   const RXH = ['商品ID', '閲覧', 'ほしいもの', 'カート', '時刻(ms)'], rx = new Map(), putRx = x => { const o = rx.get(String(x[0])); if (x[0] && num(x[4]) && (!o || num(o[4]) <= num(x[4]))) rx.set(String(x[0]), x); };

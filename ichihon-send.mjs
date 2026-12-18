@@ -41,7 +41,27 @@ export function reconcile(cur, rows) {
     if (c) { if (price && price !== c.now) { c.now = price; upd++; } if (r[3]) c.ref = r[3]; c.raw = r[6]; }
     else { byId.set(id, { id, ref: r[3] || '', sku: g(/"style_numbers":\[\{"number":"([^"]+)"/), brand: '', name: g(/"name":"([^"]*)"/), shop: g(/"buying_shop_name":"([^"]*)"/), url: g(/"shop_urls":\[\{[^}]*"url":"([^"]+)"/), now: price, old: null, view: 0, wish: 0, cart: 0, raw: r[6] }); add++; }
   }
-  return { cur: [...byId.values()], bad, add, del, upd };
+  const live = new Map(); for (const [id, r] of last) live.set(id, { state: r[5], at: updAt(r) });   // 商品ごとに「いちばん新しい知らせ」の状態と時刻。停止の関門（stopGate）が「停止を送った後に公開へ戻ったか」を見るために使う（2026-12-19）
+  return { cur: [...byId.values()], bad, add, del, upd, live };
+}
+// 「最後に停止を送った出品は、この回では触らない」関門の判定（2026-12-19 取り合いの直し）。通信はしない。
+// 従来は送信記録だけを見ていたため、画面で公開へ戻した出品（復帰は画面操作なので送信記録には残らず、停止のまま）が毎回この関門で計画から外れ、材料表「渡す材料」の行が消えていた（143081738 が実例）。
+// 次のどちらかなら「もう停止ではない」とみて残す：
+//   1. 今の一覧（BUYMAの実物から作り直した表）で「出品中」
+//   2. BUYMAからの知らせで、最後の停止送信より後に「public（公開）」へ戻っている
+// どちらでもない物は従来どおり外す（停止の結果がまだ届いていない出品を、値段の変更で公開へ戻さないため。関門本来の目的は変えない）。
+// listedNow が空（今の一覧が読めなかった）の時は 2 だけで守るので、復帰済みの物が元データの読み取り事故で消えることはない。
+export function stopGate(cur, lastSend, lastStopAt, bad, listedNow, live) {
+  const keep = [], drop = [], savedListed = [], savedRestored = [];
+  for (const c of cur) {
+    const id = String(c.id);
+    if (lastSend.get(id) !== '停止' || bad.has(c.ref)) { keep.push(c); continue; }
+    if (listedNow && listedNow.has(id)) { keep.push(c); savedListed.push(id); continue; }
+    const lv = live && live.get(id), st = lastStopAt && lastStopAt.get(id);
+    if (lv && lv.state === 'public' && st !== undefined && lv.at > st) { keep.push(c); savedRestored.push(id); continue; }
+    drop.push(c);
+  }
+  return { keep, drop, savedListed, savedRestored };
 }
 export function waitUntil(log) {
   const x = log.filter(r => Number(r[6]) === 429).slice(-1)[0]; if (!x) return { last: 0, until: 0 }; const last = Number(x[8]);
