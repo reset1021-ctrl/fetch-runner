@@ -74,7 +74,7 @@ const stages = [
         '--state-dir', process.env.SV_STATE_DIR || path.join(SV, 'state')],
     }),
     ok: [0, 2],
-    counts: ({ out }) => { const s = lastJson(out); const c = s?.counts; return c ? `確認できた${c.verified ?? 0}件・判定待ち${c.pending ?? 0}件・効いていない${c.mismatch ?? 0}件・証拠なし${c.unverifiable ?? 0}件` : ''; },
+    counts: ({ out }) => { const s = lastJson(out); const c = s?.counts; if (!c) return ''; const extra = (c.superseded || c.api_failed || c.known) ? `（画面上書き${c.superseded ?? 0}・API失敗${c.api_failed ?? 0}・既知${c.known ?? 0}）` : ''; return `確認できた${c.verified ?? 0}件・判定待ち${c.pending ?? 0}件・効いていない${c.mismatch ?? 0}件${extra}・証拠なし${c.unverifiable ?? 0}件`; },
   },
 ];
 
