@@ -1,0 +1,69 @@
+name: daily-chain
+# BUYMA 日次チェーン（compare → 今の一覧の作り直し → realign → realign-prune → send-verify）を
+# プログラムだけで回す。AIは使わない（12/24以降もClaude/Muse の枠に頼らない形）。
+#
+# 形は既存ワークフロー（fetch.yml / supplier-full.yml）と同じ：
+# Workload Identity 連携（鍵なし）→ サービスアカウントでシート・Drive へ。
+# シートアクセスは、5段が既定で呼ぶリポジトリ内の互換シム
+# （daily-chain/gws-shim.mjs、googleapis＋サービスアカウント）が受ける。
+# 状態（latest / history / send-verify台帳）は Drive フォルダを正本として
+# 開始時に写し、終了時に（失敗時も）戻す（daily-chain/state-sync.mjs）。
+# どこかの段が止まったら後段へ進まず、チェーンが失敗として終わる＝
+# ワークフローの失敗通知と日報の「失敗／未実行」行で知らせる。
+# 日報（注文一覧ブック「日次チェーン」タブ）の行には、チェーンの実際の
+# 開始・終了時刻を含める（GitHub の定時は遅れる事があるため）。
+on:
+  schedule:
+    # 毎日 06:07 JST（前日の出品・停止が落ち着いた後）
+    - cron: '7 21 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'yes＝本番（シートへ書く）／no＝ドライラン（書かない）'
+        default: 'no'
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: daily-chain
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150 # compare 約7.4分＋各段のシート読み書き・商品ページ補完・send-verify の webhook 全行読みを見込んだ上限
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12' # send_verify.py は標準ライブラリのみ（追加インストールなし）
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      # 有効化前のスモーク確認も兼ねる：BUYMA公開ページが GitHub のサーバーから
+      # 読めるか。読めない場合はここで止まり、チェーン本体は走らない。
+      - name: BUYMA公開ページの事前確認
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' 'https://www.buyma.com/buyer/12885206/item_1.html')
+          echo "BUYMA buyer page HTTP $code"
+          [ "$code" = '200' ]
+      - name: 状態を Drive から写す
+        run: node daily-chain/state-sync.mjs download "$GITHUB_WORKSPACE/daily-chain"
+        env:
+          DAILY_CHAIN_STATE_FOLDER_ID: ${{ vars.DAILY_CHAIN_STATE_FOLDER_ID }}
+      - name: 日次チェーン本体
+        run: node daily-chain/daily-chain.mjs
+        env:
+          # 定時の回は本番、手動の回は input で選ぶ
+          CHAIN_APPLY: ${{ github.event_name == 'schedule' && '1' || (inputs.apply == 'yes' && '1' || '0') }}
+          REPORT_SHEET_ID: '1et6MQyCe41WwstAKl7kPaHuiarUKOMEYNUGxii701VQ'
+          REPORT_TAB: '日次チェーン'
+      - name: 状態を Drive へ戻す（失敗時も）
+        if: always()
+        run: node daily-chain/state-sync.mjs upload "$GITHUB_WORKSPACE/daily-chain"
+        env:
+          DAILY_CHAIN_STATE_FOLDER_ID: ${{ vars.DAILY_CHAIN_STATE_FOLDER_ID }}

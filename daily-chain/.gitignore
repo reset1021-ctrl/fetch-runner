@@ -1,0 +1,8 @@
+# 日次チェーンの実行時生成物（状態の正本は Drive フォルダ。ここには置かない）
+count-diff/results/
+count-diff/listed-rebuild-results/
+count-diff/realign-results/
+count-diff/prune-results/
+send-verify/inputs/
+send-verify/state/
+chain-report-rows.jsonl

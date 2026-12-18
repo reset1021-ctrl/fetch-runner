@@ -1,0 +1,21 @@
+name: daily-chain-precheck
+# 日次チェーン有効化前の事前確認専用（定時なし・手動実行のみ）。
+# GitHub のサーバーから BUYMA の公開出品一覧ページが読めるかを、1ページだけで確かめる。
+# チェーン本体・状態同期・シート読み書きは一切しない。
+# 結果の見方：成功（HTTP 200）なら公開一覧は読める。失敗（200以外）なら、
+# compare の段だけ別の置き場（Apps Script 等）へ回す案を出す。
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  precheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: BUYMA公開一覧ページを1ページだけ読む
+        run: |
+          code=$(curl -s -o /tmp/buyma-precheck.html -w '%{http_code}' -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' 'https://www.buyma.com/buyer/12885206/item_1.html')
+          echo "BUYMA buyer page HTTP $code"
+          echo "取得バイト数: $(wc -c < /tmp/buyma-precheck.html)"
+          [ "$code" = '200' ]
