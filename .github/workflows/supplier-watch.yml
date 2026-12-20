@@ -22,7 +22,7 @@ on:
   #   - cron: '23,53 * * * *'
 permissions:
   contents: read
-  id-token: <redacted>
+  id-token: write
 concurrency:
   group: supplier-watch
   cancel-in-progress: false
