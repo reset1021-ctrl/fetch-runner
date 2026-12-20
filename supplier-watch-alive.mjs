@@ -11,6 +11,13 @@
 //   （ローカルの見張りフックの再通知間隔と揃えた）。
 // - 印が読めない・無い時は行を出さない（読み手側の失敗で騒がない。
 //   読み手自体の死は missedRunWatch 側の心拍で別に拾う）。
+// - ただし「設定不足」は別扱い（2026-12-21 穴17の根の直し）：状態フォルダの
+//   環境変数が空・印ファイルが見つからない・印の中身が解釈できない時は、
+//   黙って「異常なし」にせず、設定不足の異常行を出す（watchConfigRows）。
+//   フォルダ ID が空だと読みに行かず黙る作りだったため、配線漏れに
+//   19時間気付けなかったのが穴17。ネットワーク等の一時的な読み取り
+//   エラー（read-error）は従来どおり行を出さない（区別は
+//   fetchWatchStampStatus の problem で返す）。
 // - 印ファイルの特定はファイル ID で行う（設定は環境変数
 //   SUPPLIER_WATCH_STAMP_LOCAL_ID / SUPPLIER_WATCH_STAMP_GITHUB_ID。
 //   リポジトリ Variables に持ち、各ワークフローの env へ渡す）。
@@ -75,45 +82,95 @@ export function watchVerdict(stamp, now = Date.now(), staleMin = WATCH_STALE_MIN
  * rows0 は注文タブの既存行。再通知は WATCH_REALERT_HOURS あける
  * （理由文に「変動検知」を含む異常行の最終時刻で判定する）。
  */
+/** 設定不足の異常行の理由文に入れる印。古さの異常行と再通知の判定を
+ * 混ぜないために使う（設定行は古さ行を抑えず、古さ行も設定行を抑えない）。 */
+export const WATCH_CONFIG_MARKER = '印の読み手の設定';
+
 export function watchAliveRows(rows0, stamp, now = Date.now(), cfg = {}) {
   const staleMin = Number.isFinite(cfg.staleMin) ? cfg.staleMin : WATCH_STALE_MIN;
   const ra = Number.isFinite(cfg.realertHours) ? cfg.realertHours : WATCH_REALERT_HOURS;
   const v = watchVerdict(stamp, now, staleMin);
   if (!v.stale) return [];
-  const lastA = (rows0 || []).filter(r => r[1] === '変動検知' && r[2] === '異常').pop();
+  const lastA = (rows0 || []).filter(r => r[1] === '変動検知' && r[2] === '異常' && !String(r[6] || '').includes(WATCH_CONFIG_MARKER)).pop();
   const ah = lastA ? hoursAgo(lastA[0], now) : null;
   if (ah !== null && ah < ra) return [];
   const why = v.why + '。印の同期が止まっている場合も同じ見え方になるため、次の一手：変動検知の実プロセスと印の最終更新を確認';
   return [[jst(now), '変動検知', '異常', '', '', '', why]];
 }
 
-/** Drive の状態フォルダから印を読む。読めなければ null（行は出さない）。
+/**
+ * 設定不足の異常行を作る（純粋関数）。穴17の根の直し：
+ * 「設定が空なら黙って何もしない」をやめ、異常として知らせる側へ倒す。
+ * problem: 'no-folder'（状態フォルダの環境変数が未設定）/
+ *          'not-found'（印ファイルが見つからない。ID の誤りか未作成）/
+ *          'bad-stamp'（印の中身が解釈できない）
+ * の時だけ1行出す。'read-error'（一時的な読み取りエラー）と null は
+ * 従来どおり出さない。再通知は古さの異常行と同じく WATCH_REALERT_HOURS
+ * あけるが、判定は理由文の設定印を含む行だけで行う。
+ */
+export function watchConfigRows(rows0, problem, now = Date.now(), cfg = {}) {
+  const ra = Number.isFinite(cfg.realertHours) ? cfg.realertHours : WATCH_REALERT_HOURS;
+  const why = {
+    'no-folder': '変動検知の印の読み手の設定が不足している（状態フォルダの環境変数 SUPPLIER_WATCH_STATE_FOLDER_ID が未設定）。印を読めないため、変動検知の止まりに気付けない。次の一手：orders を回すワークフローの env とリポジトリ Variables を確認',
+    'not-found': '変動検知の印の読み手の設定が不足している（印ファイルが見つからない。ファイル ID の誤りか、印がまだ作られていない）。印を読めないため、変動検知の止まりに気付けない。次の一手：印ファイルの ID と書き手の状態を確認',
+    'bad-stamp': '変動検知の印の中身が解釈できない（印の読み手の設定または書き手の出力形式の不一致の可能性）。印を読めないため、変動検知の止まりに気付けない。次の一手：印ファイルの中身と書き手の出力を確認',
+  }[problem];
+  if (!why) return [];
+  const lastA = (rows0 || []).filter(r => r[1] === '変動検知' && r[2] === '異常' && String(r[6] || '').includes(WATCH_CONFIG_MARKER)).pop();
+  const ah = lastA ? hoursAgo(lastA[0], now) : null;
+  if (ah !== null && ah < ra) return [];
+  return [[jst(now), '変動検知', '異常', '', '', '', why]];
+}
+
+const httpStatus = e => Number(e?.code ?? e?.response?.status ?? e?.status) || 0;
+
+/** Drive の状態フォルダから印を読み、結果と「読めなかった理由の分類」を返す。
+ * 戻り: {stamp, problem}。problem は null（読めた）/
+ * 'no-folder'（フォルダの環境変数が未設定）/'not-found'（印が無い・ID 誤り）/
+ * 'bad-stamp'（中身が解釈できない）/'read-error'（一時的な読み取りエラー）。
  * 印ファイルは ID で特定する（設定は WATCH_STAMP_IDS）。
  * ID が無い時だけ名前検索し、更新時刻が最新の1件を読む。 */
-export async function fetchWatchStamp(source = 'local-vm') {
+export async function fetchWatchStampStatus(source = 'local-vm') {
   const folder = process.env.SUPPLIER_WATCH_STATE_FOLDER_ID || process.env.SUPPLIER_FULL_STATE_FOLDER_ID;
-  if (!folder) return null;
+  if (!folder) return { stamp: null, problem: 'no-folder' };
   const name = source === 'github-actions' ? WATCH_STAMP_GITHUB : WATCH_STAMP_LOCAL;
   const fid = WATCH_STAMP_IDS[source] || WATCH_STAMP_IDS['local-vm'];
-  try {
-    const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/drive.readonly'] });
-    const drive = google.drive({ version: 'v3', auth });
-    let id = fid;
-    if (!id) {
+  const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/drive.readonly'] });
+  const drive = google.drive({ version: 'v3', auth });
+  let id = fid;
+  if (!id) {
+    let files;
+    try {
       const r = await drive.files.list({ q: `name = '${name}' and '${folder}' in parents and trashed = false`, fields: 'files(id,name,modifiedTime)', spaces: 'drive' });
-      const f = pickStampFile(r.data.files || []);
-      if (!f) return null;
-      id = f.id;
-    }
-    const res = await drive.files.get({ fileId: id, alt: 'media' }, { responseType: 'text' });
-    return parseStamp(typeof res.data === 'string' ? res.data : JSON.stringify(res.data));
+      files = r.data.files || [];
+    } catch { return { stamp: null, problem: 'read-error' }; }
+    const f = pickStampFile(files);
+    if (!f) return { stamp: null, problem: 'not-found' };
+    id = f.id;
+  }
+  let res;
+  try {
+    res = await drive.files.get({ fileId: id, alt: 'media' }, { responseType: 'text' });
+  } catch (e) {
+    return { stamp: null, problem: httpStatus(e) === 404 ? 'not-found' : 'read-error' };
+  }
+  const stamp = parseStamp(typeof res.data === 'string' ? res.data : JSON.stringify(res.data));
+  return stamp ? { stamp, problem: null } : { stamp: null, problem: 'bad-stamp' };
+}
+
+/** Drive の状態フォルダから印を読む。読めなければ null（互換用の薄い包み）。 */
+export async function fetchWatchStamp(source = 'local-vm') {
+  try {
+    return (await fetchWatchStampStatus(source)).stamp;
   } catch { return null; }
 }
 
-/** orders.mjs の main から呼ぶ入口。失敗しても注文の確認は止めない。 */
+/** orders.mjs の main から呼ぶ入口。失敗しても注文の確認は止めない。
+ * 印が読めたら古さの判定、設定不足なら設定の異常行、一時エラーなら無行。 */
 export async function checkSupplierWatch(rows0, now = Date.now()) {
   try {
-    const stamp = await fetchWatchStamp(process.env.SUPPLIER_WATCH_SOURCE || 'local-vm');
-    return watchAliveRows(rows0, stamp, now);
+    const { stamp, problem } = await fetchWatchStampStatus(process.env.SUPPLIER_WATCH_SOURCE || 'local-vm');
+    if (stamp) return watchAliveRows(rows0, stamp, now);
+    return watchConfigRows(rows0, problem, now);
   } catch { return []; }
 }
