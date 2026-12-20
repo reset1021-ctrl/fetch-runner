@@ -1,0 +1,47 @@
+name: supplier-watch
+# 変動検知（supplier-watch）の GitHub Actions 版（移行第1段・並行稼働用）。
+# 置き場所: fetch-runner リポジトリの .github/workflows/supplier-watch.yml
+# コード一式は supplier-watch/ フォルダ（supplier_watch_gh.py が入口）。
+#
+# 第1段では定時（schedule）は入れない。手動実行（workflow_dispatch）で
+# 1店だけを回し、ローカル版と2日間突き合わせてから、移行手順書の条件を
+# 満たしたら schedule を有効化して全店へ広げる。
+# 形は supplier-full.yml と同じ：Workload Identity 連携（鍵なし）→
+# サービスアカウントで Drive（状態の正本）とシート（緊急タブ）へ書く。
+# 公開ログには段階マーカーと件数だけ（値段・URL・品番は出さない）。
+on:
+  workflow_dispatch:
+    inputs:
+      shop:
+        description: '対象店（並行稼働は1店だけ）'
+        default: 'BIFFI'
+      budget_min:
+        description: 'この回で使う分数の上限'
+        default: '45'
+  # schedule:  # 全店拡大の段で有効化する（移行手順書 §4）
+  #   - cron: '23,53 * * * *'
+permissions:
+  contents: read
+id-token: <redacted>
+concurrency:
+  group: supplier-watch
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet -r supplier-watch/requirements.txt
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: python supplier-watch/supplier_watch_gh.py --shop "${{ inputs.shop || 'BIFFI' }}" --budget-min "${{ inputs.budget_min || '45' }}"
+        env:
+          SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
+          SUPPLIER_WATCH_SHEET_ID: ${{ vars.SUPPLIER_WATCH_SHEET_ID }}
+          SUPPLIER_WATCH_ROOT: ${{ github.workspace }}/supplier-watch/gh-state
