@@ -23,6 +23,9 @@ on:
       apply:
         description: 'yes＝本番（シートへ書く）／no＝ドライラン（書かない）'
         default: 'no'
+      force:
+        description: 'yes＝今日すでに本番が成功していても本番を強行する（意図的な再実行の時だけ。通常は no）'
+        default: 'no'
 permissions:
   contents: read
   id-token: write
@@ -62,6 +65,9 @@ jobs:
         env:
           # 定時の回は本番、手動の回は input で選ぶ
           CHAIN_APPLY: ${{ github.event_name == 'schedule' && '1' || (inputs.apply == 'yes' && '1' || '0') }}
+          # 二重実行の防止（チェーン本体が日報を見て今日の成功があれば止まる）を
+          # 意図的な再実行の時だけ外す。定時の回は常に空（＝防止が効く）。
+          CHAIN_FORCE: ${{ inputs.force == 'yes' && '1' || '0' }}
           REPORT_SHEET_ID: '1et6MQyCe41WwstAKl7kPaHuiarUKOMEYNUGxii701VQ'
           REPORT_TAB: '日次チェーン'
       - name: 状態を Drive へ戻す（失敗時も）

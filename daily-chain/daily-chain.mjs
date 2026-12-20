@@ -139,12 +139,40 @@ async function writeReport(rows) {
   console.log(`日報へ ${rows.length} 行書きました（${REPORT_TAB}）`);
 }
 
+async function readReportRows() {
+  const { google } = await import('googleapis');
+  const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
+  const api = google.sheets({ version: 'v4', auth });
+  const meta = await api.spreadsheets.get({ spreadsheetId: REPORT_SHEET_ID, fields: 'sheets.properties.title' });
+  if (!meta.data.sheets.some(s => s.properties.title === REPORT_TAB)) return [];
+  const res = await api.spreadsheets.values.get({ spreadsheetId: REPORT_SHEET_ID, range: `'${REPORT_TAB}'!A1:E100000` });
+  return res.data.values || [];
+}
+
 async function main() {
   const from = opt('--from'), to = opt('--to');
   const ids = stages.map(s => s.id);
   const i0 = from ? ids.indexOf(from) : 0, i1 = to ? ids.indexOf(to) : ids.length - 1;
   if (i0 < 0 || i1 < i0) { console.error('段の指定が不正です'); process.exit(2); }
   const rows = [], started = jst();
+  // 二重実行の防止（本番・全段・通常実行の時だけ）：日報に今日の本番の成功が
+  // すでにある場合は、本番をせずに終わる。日報が読めない時は、成功の有無が
+  // 確認できないため本番をしない（fail-closed。回復段が後で起こし直す）。
+  const FORCE = process.env.CHAIN_FORCE === '1';
+  if (APPLY && !REPORT_DRY_RUN && !FORCE && i0 === 0 && i1 === stages.length - 1) {
+    let existing = null;
+    try { existing = await readReportRows(); }
+    catch (e) {
+      console.error(`二重実行の防止: 日報（${REPORT_TAB}）が読めないため、この回は本番をしません: ${String(e && e.message || e).slice(0, 200)}`);
+      process.exit(1);
+    }
+    const hit = findTodayCompletedSuccess(existing, todayJst(Date.now()), stages[stages.length - 1].label);
+    if (hit) {
+      await writeReport([[jst(), 'チェーン全体（二重実行の防止）', '未実行', '', `今日すでに本番が成功しているため、この回は本番をしません（成功した本番の最終段の行: ${hit[0]}）／チェーン開始 ${started}`]]);
+      console.log(`チェーン完了: 今日すでに本番が成功しているため本番をしませんでした（開始 ${started}）`);
+      process.exit(0);
+    }
+  }
   let failedAt = null;
   const failures = [];
   const stageStatus = {};   // 段ID → 'ok' | 'failed' | 'skipped'（範囲外） | 'notrun'（前段の失敗で未実行）
