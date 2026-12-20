@@ -47,6 +47,9 @@ jobs:
           MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
           POOL_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
+          SUPPLIER_WATCH_STAMP_LOCAL_ID: ${{ vars.SUPPLIER_WATCH_STAMP_LOCAL_ID }}
+          SUPPLIER_WATCH_STAMP_GITHUB_ID: ${{ vars.SUPPLIER_WATCH_STAMP_GITHUB_ID }}
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
           MAX_MIN: ${{ inputs.minutes || '54' }}
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
@@ -58,6 +61,9 @@ jobs:
         run: node orders.mjs
         env:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
+          SUPPLIER_WATCH_STAMP_LOCAL_ID: ${{ vars.SUPPLIER_WATCH_STAMP_LOCAL_ID }}
+          SUPPLIER_WATCH_STAMP_GITHUB_ID: ${{ vars.SUPPLIER_WATCH_STAMP_GITHUB_ID }}
           GH_TOKEN: ${{ github.token }}
           EVERY_MIN: '10'
       - name: 毎日の数字（AIなし）

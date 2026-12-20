@@ -88,6 +88,9 @@ jobs:
           SHEET_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
           MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
+          SUPPLIER_WATCH_STAMP_LOCAL_ID: ${{ vars.SUPPLIER_WATCH_STAMP_LOCAL_ID }}
+          SUPPLIER_WATCH_STAMP_GITHUB_ID: ${{ vars.SUPPLIER_WATCH_STAMP_GITHUB_ID }}
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'   # ★台帳専用スプレッドシートのIDをここへ（空の間は旧巡回のまま）
           MAX_MIN: '50'
           PART: ${{ needs.plan.outputs.part }}
@@ -98,6 +101,9 @@ jobs:
         run: node orders.mjs
         env:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
+          SUPPLIER_WATCH_STAMP_LOCAL_ID: ${{ vars.SUPPLIER_WATCH_STAMP_LOCAL_ID }}
+          SUPPLIER_WATCH_STAMP_GITHUB_ID: ${{ vars.SUPPLIER_WATCH_STAMP_GITHUB_ID }}
           GH_TOKEN: ${{ github.token }}
   next:
     # 鎖：mode=hourly で動いた回だけが、終わったら次の回を呼ぶ（時刻表や送った時の回は呼ばないので、鎖は1本のまま）

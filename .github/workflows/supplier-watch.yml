@@ -43,5 +43,6 @@ jobs:
       - run: python supplier-watch/supplier_watch_gh.py --shop "${{ inputs.shop || 'BIFFI' }}" --budget-min "${{ inputs.budget_min || '45' }}"
         env:
           SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
+          SUPPLIER_WATCH_FILE_IDS: '{"supplier-watch__targets.csv":"1_9txJrIHpvnrPktlH1r_WfIIgyhQhFdG","supplier-watch__state.json":"1a19NuH8QTtg-DrXsFPkaApG2-6Y1RokK","supplier-watch__runs.json":"1Ga4DyX9vcaLDIyWtWxs8vCdKXbf2jGUP","supplier-watch__diffs.jsonl":"1W60rqTIfxGDkcrKMtBSo-9voz33oLOGN","supplier-watch__accepted.json":"1CpOewm-alecBGfQIfvGKrtE6uIvKdeVH","supplier-watch__alive-github.json":"1Izo56h2iR5QjbXmsFpTK_0_RZXTqVw4D","supplier-watch__quarantine-BIFFI.json":"1P3PvGVGiv1IxDrcYYnX-Xe8WszAfcbB4"}'
           SUPPLIER_WATCH_SHEET_ID: ${{ vars.SUPPLIER_WATCH_SHEET_ID }}
           SUPPLIER_WATCH_ROOT: ${{ github.workspace }}/supplier-watch/gh-state

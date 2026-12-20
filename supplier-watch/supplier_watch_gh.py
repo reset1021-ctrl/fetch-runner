@@ -27,6 +27,8 @@
 環境変数:
   SUPPLIER_WATCH_STATE_FOLDER_ID  状態フォルダ（Drive）の ID（必須）
   SUPPLIER_WATCH_SHEET_ID         緊急タブを書くスプレッドシート ID（任意）
+  SUPPLIER_WATCH_FILE_IDS         ファイル名→ID の対応 JSON（任意。
+                                  ファイルの特定は ID を優先する）
   SUPPLIER_WATCH_ROOT             作業フォルダ（既定: ./gh-state）
 """
 import argparse
@@ -56,6 +58,19 @@ def marker(**kv):
     print("MARKER " + json.dumps(kv, ensure_ascii=False), flush=True)
 
 
+def file_ids():
+    """Drive 上のファイル名→ID の対応（環境変数 SUPPLIER_WATCH_FILE_IDS）。
+
+    設定の置き場所はここ1か所。壊れた JSON の時は空として扱い、
+    名前検索（最新の1件）へ倒す。
+    """
+    try:
+        m = json.loads(os.environ.get("SUPPLIER_WATCH_FILE_IDS") or "{}")
+        return m if isinstance(m, dict) else {}
+    except Exception:
+        return {}
+
+
 def load_json(path, default):
     try:
         with open(path, encoding="utf-8") as f:
@@ -79,11 +94,24 @@ class Drive:
                             cache_discovery=False)
 
     def _find(self, folder_id, name):
+        # ファイルの特定は ID を優先する（設定は環境変数
+        # SUPPLIER_WATCH_FILE_IDS＝{"Drive上の名前": "ファイルID"} の JSON。
+        # ワークフローの env に1か所だけ書く）。名前検索だと同名の重複の
+        # どれを読むか決まらない事故があったため（2026-12-21 の穴対応）。
+        # ID が無い名前だけ名前検索へ倒し、その場合も更新時刻が最新の
+        # 1件に決める（先頭の1件を無条件に掴まない）。
+        fid = file_ids().get(name)
+        if fid:
+            return fid
         q = (f"name = '{name}' and '{folder_id}' in parents "
              "and trashed = false")
-        r = self.drive.files().list(q=q, fields="files(id,name)").execute()
+        r = self.drive.files().list(
+            q=q, fields="files(id,name,modifiedTime)").execute()
         files = r.get("files") or []
-        return files[0]["id"] if files else None
+        if not files:
+            return None
+        files.sort(key=lambda f: f.get("modifiedTime") or "", reverse=True)
+        return files[0]["id"]
 
     def download(self, folder_id, name, local_path):
         fid = self._find(folder_id, name)

@@ -11,12 +11,33 @@
 //   （ローカルの見張りフックの再通知間隔と揃えた）。
 // - 印が読めない・無い時は行を出さない（読み手側の失敗で騒がない。
 //   読み手自体の死は missedRunWatch 側の心拍で別に拾う）。
+// - 印ファイルの特定はファイル ID で行う（設定は環境変数
+//   SUPPLIER_WATCH_STAMP_LOCAL_ID / SUPPLIER_WATCH_STAMP_GITHUB_ID。
+//   リポジトリ Variables に持ち、各ワークフローの env へ渡す）。
+//   2026-12-21 の穴：名前検索だと同名の重複のどれを読むか決まらず、
+//   さらに orders を回すワークフローへフォルダ ID の環境変数が渡って
+//   おらず、読み手は印を一度も読めていなかった（19時間の見落とし）。
+//   ID 未設定の時だけ名前検索へ倒すが、その場合も更新時刻が最新の
+//   1件に決める（先頭の1件を無条件に掴まない）。
 import { google } from 'googleapis';
 
 export const WATCH_STALE_MIN = Number(process.env.SUPPLIER_WATCH_STALE_MIN || 30);
 export const WATCH_REALERT_HOURS = Number(process.env.SUPPLIER_WATCH_REALERT_HOURS || 6);
 export const WATCH_STAMP_LOCAL = 'supplier-watch__alive-local.json';
 export const WATCH_STAMP_GITHUB = 'supplier-watch__alive-github.json';
+export const WATCH_STAMP_IDS = {
+  'local-vm': process.env.SUPPLIER_WATCH_STAMP_LOCAL_ID || '',
+  'github-actions': process.env.SUPPLIER_WATCH_STAMP_GITHUB_ID || '',
+};
+
+/** 名前検索の結果から読む1件を決める（純粋関数）。更新時刻が最新の物。
+ * 同名の重複があっても古い方を掴まないための決め方。 */
+export function pickStampFile(files) {
+  const fs = (files || []).filter(f => f && f.id);
+  if (!fs.length) return null;
+  return fs.slice().sort((a, b) =>
+    String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || '')))[0];
+}
 
 const jst = (t = Date.now()) => new Date(t + 9 * 36e5).toISOString().slice(0, 16).replace('T', ' ');
 // シートの時刻文字列は JST（'yyyy-MM-dd HH:mm'）。ichihon-logic の hoursAgo と同じ解釈にする
@@ -66,18 +87,25 @@ export function watchAliveRows(rows0, stamp, now = Date.now(), cfg = {}) {
   return [[jst(now), '変動検知', '異常', '', '', '', why]];
 }
 
-/** Drive の状態フォルダから印を読む。読めなければ null（行は出さない）。 */
+/** Drive の状態フォルダから印を読む。読めなければ null（行は出さない）。
+ * 印ファイルは ID で特定する（設定は WATCH_STAMP_IDS）。
+ * ID が無い時だけ名前検索し、更新時刻が最新の1件を読む。 */
 export async function fetchWatchStamp(source = 'local-vm') {
   const folder = process.env.SUPPLIER_WATCH_STATE_FOLDER_ID || process.env.SUPPLIER_FULL_STATE_FOLDER_ID;
   if (!folder) return null;
   const name = source === 'github-actions' ? WATCH_STAMP_GITHUB : WATCH_STAMP_LOCAL;
+  const fid = WATCH_STAMP_IDS[source] || WATCH_STAMP_IDS['local-vm'];
   try {
     const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/drive.readonly'] });
     const drive = google.drive({ version: 'v3', auth });
-    const r = await drive.files.list({ q: `name = '${name}' and '${folder}' in parents and trashed = false`, fields: 'files(id,name)', spaces: 'drive' });
-    const f = (r.data.files || [])[0];
-    if (!f) return null;
-    const res = await drive.files.get({ fileId: f.id, alt: 'media' }, { responseType: 'text' });
+    let id = fid;
+    if (!id) {
+      const r = await drive.files.list({ q: `name = '${name}' and '${folder}' in parents and trashed = false`, fields: 'files(id,name,modifiedTime)', spaces: 'drive' });
+      const f = pickStampFile(r.data.files || []);
+      if (!f) return null;
+      id = f.id;
+    }
+    const res = await drive.files.get({ fileId: id, alt: 'media' }, { responseType: 'text' });
     return parseStamp(typeof res.data === 'string' ? res.data : JSON.stringify(res.data));
   } catch { return null; }
 }

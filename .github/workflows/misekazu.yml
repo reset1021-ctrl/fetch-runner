@@ -30,6 +30,9 @@ jobs:
         env:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           FORCE: '1'
+          SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
+          SUPPLIER_WATCH_STAMP_LOCAL_ID: ${{ vars.SUPPLIER_WATCH_STAMP_LOCAL_ID }}
+          SUPPLIER_WATCH_STAMP_GITHUB_ID: ${{ vars.SUPPLIER_WATCH_STAMP_GITHUB_ID }}
           CHECK_ID: '35468606'
       - name: 毎日の数字（AIなし）
         if: always()

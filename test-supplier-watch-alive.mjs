@@ -1,7 +1,7 @@
 // 変動検知の「生きている印」読み手（supplier-watch-alive.mjs）のテスト。
 // ネットワーク・Drive・シートは使わない（純粋関数だけを試す）。
 // 閾値30分・再通知6時間（2026-12-20 移行第1段の決定）。
-import { parseStamp, watchVerdict, watchAliveRows } from './supplier-watch-alive.mjs';
+import { parseStamp, watchVerdict, watchAliveRows, pickStampFile } from './supplier-watch-alive.mjs';
 
 const T = s => Date.parse(s);
 let ok = true;
@@ -40,6 +40,18 @@ check('7時間前の異常行なら再通知する', watchAliveRows(old, stale, 
 // 他の識別子の異常行は再通知判定に影響しない
 const other = [['2026-12-20 11:50', '店の表', '異常', '', '', '', '…']];
 check('他の異常行は影響しない', watchAliveRows(other, stale, NOW).length === 1);
+
+// pickStampFile：同名の重複からは更新時刻が最新の1件を選ぶ（古い方を掴まない）
+check('重複からは最新の物を選ぶ', pickStampFile([
+  { id: 'old', modifiedTime: '2026-12-20T01:39:59.148Z' },
+  { id: 'new', modifiedTime: '2026-12-20T22:09:18.827Z' },
+])?.id === 'new');
+check('並び順に依存しない', pickStampFile([
+  { id: 'new', modifiedTime: '2026-12-20T22:09:18.827Z' },
+  { id: 'old', modifiedTime: '2026-12-20T01:39:59.148Z' },
+])?.id === 'new');
+check('空なら null', pickStampFile([]) === null && pickStampFile(null) === null);
+check('id の無い要素は除く', pickStampFile([{ modifiedTime: '2026-12-20T22:09:18.827Z' }]) === null);
 
 console.log(ok ? 'ALL PASS' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);
