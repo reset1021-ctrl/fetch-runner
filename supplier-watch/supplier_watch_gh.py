@@ -111,11 +111,11 @@ class Drive:
         import time
         from googleapiclient.http import MediaFileUpload
         size = os.path.getsize(local_path)
+        resumable = size > 256 * 1024
         last_err = None
         for attempt in range(3):
             try:
-                media = MediaFileUpload(local_path,
-                                        resumable=size > 256 * 1024)
+                media = MediaFileUpload(local_path, resumable=resumable)
                 fid = self._find(folder_id, name)
                 if fid:
                     req = self.drive.files().update(
@@ -124,9 +124,14 @@ class Drive:
                     req = self.drive.files().create(
                         body={"name": name, "parents": [folder_id]},
                         media_body=media, fields="id")
-                resp = None
-                while resp is None:
-                    _, resp = req.next_chunk()
+                if resumable:
+                    resp = None
+                    while resp is None:
+                        _, resp = req.next_chunk()
+                else:
+                    # 非 resumable は execute() で送る。next_chunk() を呼ぶと
+                    # 内部の resumable が None で落ちる（2026-12-21 実績）。
+                    resp = req.execute()
                 return fid or resp["id"]
             except Exception as e:
                 last_err = e
