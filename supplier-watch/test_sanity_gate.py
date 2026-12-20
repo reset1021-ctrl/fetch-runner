@@ -100,5 +100,21 @@ check("T3: watch 層 2.5時間は使えない（線2時間）", not v["usable"])
 v = staleness_verdict("", base, "watch")
 check("T3: 時刻が読めない時は使えない側に倒す", not v["usable"])
 
+# ---------- G3a の watch 層の解釈（2026-12-21 実測で追加） ----------
+# 在庫なし行は値段が空なのが正常 → G3a に当たらない
+after = items(100)
+for i in range(90, 100):  # 10% が在庫なし＋値段なし
+    after[f"k{i}"] = {"price": None, "sku": f"SKU{i}", "in_stock": False}
+r = evaluate_shop(items(100), after, "BIFFI")
+check("G3a: 在庫なし行の値段なしは当たらない",
+      r["accepted"] and not any(h["gate"] == "G3a" for h in r["hits"]))
+# 在庫あり行の値段なしは parse 失敗として当たる
+after2 = items(100)
+for i in range(90, 100):
+    after2[f"k{i}"] = {"price": None, "sku": f"SKU{i}", "in_stock": True}
+r = evaluate_shop(items(100), after2, "BIFFI")
+check("G3a: 在庫あり行の値段なしは当たる",
+      not r["accepted"] and any(h["gate"] == "G3a" for h in r["hits"]))
+
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

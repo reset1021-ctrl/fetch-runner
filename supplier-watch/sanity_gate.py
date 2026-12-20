@@ -11,6 +11,10 @@
   G2 値段の大きな動きの集中:  共通商品のうち >=30% 値動きした商品の割合
                               >=20% で当たる
   G3a 値段が空・0 の行の割合: >=1% で当たる
+                              （watch 層の解釈: 在庫なしの行は「買える値段が
+                              無い」のが正常なため、母数・分子とも在庫ありの
+                              行だけ数える。2026-12-21 実測で確定: 現行 state
+                              では値段が空の行は全て在庫なし行だった）
   G3b 在庫が欠落した行の割合: >=1% で当たる
   G3c 品番が空の行の割合:     >=5% で当たる（店別上書き可）
   G4 データの古さ:            accepted の年齢が層別の線を超えたら使わない
@@ -83,12 +87,16 @@ def evaluate_shop(before, after, shop=""):
 
     # --- G3: 必須欄の空 ---
     n = n_after
-    price_empty = sum(1 for v in after.values() if not v.get("price"))
+    # G3a は在庫ありの行だけで見る（在庫なし行の値段が空なのは正常）。
+    in_stock_items = [v for v in after.values()
+                      if v.get("in_stock") is not False]
+    price_empty = sum(1 for v in in_stock_items if not v.get("price"))
+    price_base = len(in_stock_items)
     stock_missing = sum(1 for v in after.values() if v.get("in_stock") is None)
     sku_empty = sum(1 for v in after.values() if not (v.get("sku") or "").strip())
     g3c_limit = ov.get("sku_empty_ratio", G3C_SKU_EMPTY_HIT)
-    if n and _ratio(price_empty, n) >= G3A_PRICE_EMPTY_HIT:
-        hits.append({"gate": "G3a", "value": round(_ratio(price_empty, n), 4),
+    if price_base and _ratio(price_empty, price_base) >= G3A_PRICE_EMPTY_HIT:
+        hits.append({"gate": "G3a", "value": round(_ratio(price_empty, price_base), 4),
                      "threshold": G3A_PRICE_EMPTY_HIT})
     if n and _ratio(stock_missing, n) >= G3B_STOCK_MISSING_HIT:
         hits.append({"gate": "G3b", "value": round(_ratio(stock_missing, n), 4),

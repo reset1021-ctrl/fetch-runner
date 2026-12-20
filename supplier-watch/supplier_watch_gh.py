@@ -102,15 +102,37 @@ class Drive:
         return True
 
     def upload(self, folder_id, name, local_path):
+        """アップロード（大きめのファイルは resumable＋再試行）。
+
+        2026-12-21 初回実行で、関門の隔離ファイル（state 1.4MB）の
+        一括アップロードが BrokenPipe で落ち、印まで書けなかった実績への
+        対処。再試行は最大3回、間隔は少しずつ広げる。
+        """
+        import time
         from googleapiclient.http import MediaFileUpload
-        media = MediaFileUpload(local_path, resumable=False)
-        fid = self._find(folder_id, name)
-        if fid:
-            self.drive.files().update(fileId=fid, media_body=media).execute()
-            return fid
-        return self.drive.files().create(
-            body={"name": name, "parents": [folder_id]},
-            media_body=media, fields="id").execute()["id"]
+        size = os.path.getsize(local_path)
+        last_err = None
+        for attempt in range(3):
+            try:
+                media = MediaFileUpload(local_path,
+                                        resumable=size > 256 * 1024)
+                fid = self._find(folder_id, name)
+                if fid:
+                    req = self.drive.files().update(
+                        fileId=fid, media_body=media)
+                else:
+                    req = self.drive.files().create(
+                        body={"name": name, "parents": [folder_id]},
+                        media_body=media, fields="id")
+                resp = None
+                while resp is None:
+                    _, resp = req.next_chunk()
+                return fid or resp["id"]
+            except Exception as e:
+                last_err = e
+                if attempt < 2:
+                    time.sleep(5 * (attempt + 1))
+        raise last_err
 
     def append_sheet_row(self, sheet_id, tab, row):
         self.sheets.spreadsheets().values().append(
@@ -214,6 +236,19 @@ def main():
         marker(stage="dry-run", stamp_written=False)
         return 0 if proc.returncode == 0 else 1
 
+    # 印は最初に書く（検知の要が止まらないように。2026-12-21 の初回実行で
+    # 隔離アップロードの失敗に巻き込まれて印が書けなかった実績への対処）。
+    stamp_path = os.path.join(root, "stamp.json")
+    with open(stamp_path, "w", encoding="utf-8") as f:
+        json.dump(stamp, f, ensure_ascii=False)
+    upload_failed = False
+    try:
+        drive.upload(folder_id, STAMP_NAME, stamp_path)
+        marker(stage="stamp", ok=True, last_ok_at=stamp["last_ok_at"])
+    except Exception as e:
+        upload_failed = True
+        marker(stage="stamp", ok=False, why=str(e)[:80])
+
     # 5) 戻す（関門を通った時だけ本体 state を進める）
     if gate["accepted"]:
         accepted = load_json(os.path.join(root, "accepted.json"), {})
@@ -225,12 +260,22 @@ def main():
         for name in STATE_FILES:
             p = os.path.join(root, name)
             if os.path.exists(p):
-                drive.upload(folder_id, f"supplier-watch__{name}", p)
+                try:
+                    drive.upload(folder_id, f"supplier-watch__{name}", p)
+                except Exception as e:
+                    upload_failed = True
+                    marker(stage="upload", ok=False, file=name,
+                           why=str(e)[:80])
         marker(stage="upload", accepted=True)
     else:
         qname = (f"supplier-watch__quarantine-{args.shop}-"
                  f"{now_iso()[:10]}.json")
-        drive.upload(folder_id, qname, state_path)
+        try:
+            drive.upload(folder_id, qname, state_path)
+        except Exception as e:
+            upload_failed = True
+            marker(stage="upload", ok=False, file=qname,
+                   why=str(e)[:80])
         if sheet_id:
             detail = "; ".join(
                 f"{h['gate']}={h['value']} (線 {h['threshold']})"
@@ -243,13 +288,7 @@ def main():
                 marker(stage="alert", ok=False, why=str(e)[:80])
         marker(stage="upload", accepted=False, quarantine=qname)
 
-    # 印はどちらの場合も書く（止まりの検知が目的のため）
-    stamp_path = os.path.join(root, "stamp.json")
-    with open(stamp_path, "w", encoding="utf-8") as f:
-        json.dump(stamp, f, ensure_ascii=False)
-    drive.upload(folder_id, STAMP_NAME, stamp_path)
-    marker(stage="stamp", ok=True, last_ok_at=stamp["last_ok_at"])
-    return 0 if proc.returncode == 0 else 1
+    return 0 if (proc.returncode == 0 and not upload_failed) else 1
 
 
 if __name__ == "__main__":
