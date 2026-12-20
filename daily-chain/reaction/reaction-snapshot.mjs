@@ -15,6 +15,11 @@
 //   標準出力: サマリJSON。取得に失敗した時は ALERT: で始まる1行も出す。
 // 終了コード: 0=成功 / 3=取得失敗
 // ローカル確認用: REACTION_STATE_DIR で出力先を差し替え可能。HATCH_GWS_CLI で読み取り道具を差し替え可能。
+// チェーンから渡される環境変数:
+//   REACTION_STALE_LIST=1     この日の写しに「一覧が古い」印を付ける（チェーンの1〜4段目が失敗した日。
+//                             印つきの写しは増えた分の計算から外れる）
+//   REACTION_SAVE_SNAPSHOT=0  試し運転（apply=no）の日。写し・結果・履歴をファイルへ残さない
+//                             （計算と標準出力への報告だけ行う）
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -23,6 +28,8 @@ import { parseMaterial, latestReactionAt, buildSnapshot, computePriority, report
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const STATE = process.env.REACTION_STATE_DIR || dir;
+const STALE_LIST = process.env.REACTION_STALE_LIST === '1';
+const SAVE_SNAPSHOT = process.env.REACTION_SAVE_SNAPSHOT !== '0';
 const GWS_CMD = process.env.HATCH_GWS_CLI ? [process.env.HATCH_GWS_CLI] : [process.execPath, join(dir, '..', 'gws-shim.mjs')];
 const SHEET_ID = '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU';   // 材料表ブック（compare と同じ）
 const jst = d => new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 19) + '+09:00';
@@ -58,20 +65,26 @@ async function main() {
     process.exit(3);
   }
   const rxAt = latestReactionAt(reactionValues);
-  const snap = buildSnapshot(material, rxAt, now);
+  const snap = buildSnapshot(material, rxAt, now, { staleList: STALE_LIST });
 
-  mkdirSync(join(STATE, 'results'), { recursive: true });
+  // 優先候補の計算には今日の写しも含めるが、ファイルへ残すかは SAVE_SNAPSHOT で決まる
+  // （試し運転の日は写しを残さない。残さない日の写しが後日の増えた分の基準になる事もない）。
   const snapFile = join(STATE, 'snapshots.jsonl');
   const snaps = readSnapshots(snapFile).filter(s => s.date !== snap.date);
   snaps.push(snap);
   snaps.sort((a, b) => (a.date < b.date ? -1 : 1));
-  writeFileSync(snapFile, snaps.map(s => JSON.stringify(s)).join('\n') + '\n');
+  if (SAVE_SNAPSHOT) {
+    mkdirSync(join(STATE, 'results'), { recursive: true });
+    writeFileSync(snapFile, snaps.map(s => JSON.stringify(s)).join('\n') + '\n');
+  }
 
   const result = computePriority(snaps, now);
-  const out = { ...result, generatedAt: jst(new Date(now)), source: { materialRows: material.size, reactionRows: reactionValues.length, reactionItems: rxAt.size } };
-  writeFileSync(join(STATE, 'results', 'latest.json'), JSON.stringify(out, null, 1) + '\n');
-  appendFileSync(join(STATE, 'history.jsonl'), JSON.stringify({ at: jst(new Date(now)), date: result.date, counts: result.counts, incrementAvailable: result.incrementAvailable, baselineDate: result.baselineDate }) + '\n');
+  if (SAVE_SNAPSHOT) {
+    const out = { ...result, generatedAt: jst(new Date(now)), source: { materialRows: material.size, reactionRows: reactionValues.length, reactionItems: rxAt.size } };
+    writeFileSync(join(STATE, 'results', 'latest.json'), JSON.stringify(out, null, 1) + '\n');
+    appendFileSync(join(STATE, 'history.jsonl'), JSON.stringify({ at: jst(new Date(now)), date: result.date, counts: result.counts, incrementAvailable: result.incrementAvailable, baselineDate: result.baselineDate }) + '\n');
+  }
 
-  console.log(JSON.stringify({ ok: true, date: result.date, counts: result.counts, incrementAvailable: result.incrementAvailable, baselineDate: result.baselineDate, note: result.note, report: reportLine(result) }));
+  console.log(JSON.stringify({ ok: true, date: result.date, counts: result.counts, incrementAvailable: result.incrementAvailable, baselineDate: result.baselineDate, note: result.note, report: reportLine(result), snapshotSaved: SAVE_SNAPSHOT, staleList: STALE_LIST }));
 }
 main().catch(e => { console.error('FATAL', e); process.exit(3); });

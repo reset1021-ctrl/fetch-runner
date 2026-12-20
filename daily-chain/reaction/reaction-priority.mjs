@@ -10,6 +10,9 @@
 //   - クーポン対象（COUPON_IDS）は COUPON_UNTIL まで、ANTONIOLI は UEC の返事待ちのため、優先キューから外す。
 //   - 写しの期間が足りず増えた分が計算できない時は、その事を結果に明記し、
 //     候補は「ほしいもの累計あり」だけの暫定順位にする（増えた分の区分は作らない）。
+//   - チェーンの1〜4段目が失敗した日の写しには「一覧が古い」印（staleList）が付く。
+//     印つきの写しは増えた分の計算から外す：基準の写しに使わず、最新の写しが
+//     印つきの時は増えた分を計算しない（候補はほしいもの累計のみの暫定順位）。
 // この段はレポートと候補リストを作るだけ。値下げ・入れ替えの送信には直結させない。
 export const COUPON_IDS = ['141091657', '141093933', '141743184', '142115486', '142115223', '141745882', '142115454', '141093987', '142924368', '142707132'];
 export const COUPON_UNTIL = '2026-12-25';   // この日まではクーポン対象を優先から外す（過ぎたら自動で戻る）
@@ -50,11 +53,15 @@ export function latestReactionAt(values) {
 }
 
 // 1日分の写しを作る。行は [商品ID, 閲覧, ほしいもの, 反応の時刻(ms)（無ければ null）, 仕入れ先, 公開日]
-export function buildSnapshot(material, rxAt, takenAt) {
+// opts.staleList：チェーンの1〜4段目が失敗した日の写しに付ける「一覧が古い」印。
+// 印つきの写しは computePriority が増えた分の計算から外す。
+export function buildSnapshot(material, rxAt, takenAt, opts = {}) {
   const items = [];
   for (const m of material.values()) items.push([m.id, m.view, m.wish, rxAt.get(m.id) ?? null, m.shop, m.pub]);
   items.sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  return { date: dateOf(takenAt), takenAt, items };
+  const snap = { date: dateOf(takenAt), takenAt, items };
+  if (opts.staleList) snap.staleList = true;
+  return snap;
 }
 
 // 写しの列（古い順）から優先候補を作る
@@ -62,12 +69,17 @@ export function computePriority(snapshots, now = Date.now()) {
   const snaps = [...snapshots].sort((a, b) => (a.date < b.date ? -1 : 1));
   const latest = snaps[snaps.length - 1];
   if (!latest) return { date: null, counts: { total: 0 }, candidates: [], note: '写しが無い' };
+  // 「一覧が古い」印つきの写しは増えた分の計算から外す（基準に使わない。
+  // 最新の写し自体が印つきの時は、増えた分の終点が信用できないため計算しない）。
+  const staleCount = snaps.filter(s => s.staleList).length;
+  const latestStale = !!latest.staleList;
   // 基準の写し：最新より6日以上前の写しのうち、いちばん新しい物（直近7日の増えた分の相手）
-  const base = [...snaps].reverse().find(s => dayDiff(latest.date, s.date) >= 6) || null;
+  const base = latestStale ? null
+    : [...snaps].reverse().find(s => s.date !== latest.date && !s.staleList && dayDiff(latest.date, s.date) >= 6) || null;
   const incrementAvailable = !!base;
   const baseMap = base ? new Map(base.items.map(r => [r[0], r])) : null;
   const coupon = new Set(COUPON_IDS), couponActive = latest.date <= COUPON_UNTIL;
-  const counts = { total: latest.items.length, candidates: 0, tier1: 0, tier2: 0, tier3: 0, excludedCoupon: 0, excludedAntonioli: 0, unknown: 0, noReaction: 0, newNoReaction: 0, newCandidates: 0, snapshotDays: snaps.length };
+  const counts = { total: latest.items.length, candidates: 0, tier1: 0, tier2: 0, tier3: 0, excludedCoupon: 0, excludedAntonioli: 0, unknown: 0, noReaction: 0, newNoReaction: 0, newCandidates: 0, snapshotDays: snaps.length, staleSnapshots: staleCount, latestStaleList: latestStale };
   const candidates = [];
   for (const [id, view, wish, rxAt, shop, pub] of latest.items) {
     if (couponActive && coupon.has(id)) { counts.excludedCoupon++; continue; }
@@ -91,9 +103,15 @@ export function computePriority(snapshots, now = Date.now()) {
   }
   candidates.sort((a, b) => a.tier - b.tier || (b.wishDelta ?? 0) - (a.wishDelta ?? 0) || b.wish - a.wish || (b.viewDelta ?? 0) - (a.viewDelta ?? 0) || b.view - a.view);
   counts.candidates = candidates.length;
-  const note = incrementAvailable
-    ? `直近7日の増えた分は ${base.date} の写しと比べて計算した`
-    : `写しが${snaps.length}日分しかないため、直近7日の増えた分は計算できない。候補はほしいもの累計のみの暫定順位（増えた分の区分は作っていない）`;
+  let note;
+  if (latestStale) {
+    note = `最新の写し（${latest.date}）はチェーン前段の失敗で「一覧が古い」印つきのため、直近7日の増えた分は計算しない。候補はほしいもの累計のみの暫定順位（増えた分の区分は作っていない）`;
+  } else if (incrementAvailable) {
+    note = `直近7日の増えた分は ${base.date} の写しと比べて計算した` + (staleCount ? `（一覧が古い印の写し${staleCount}日分は基準に使っていない）` : '');
+  } else {
+    note = `写しが${snaps.length}日分しかないため、直近7日の増えた分は計算できない。候補はほしいもの累計のみの暫定順位（増えた分の区分は作っていない）`
+      + (staleCount ? `（一覧が古い印の写し${staleCount}日分は増えた分の基準から外している）` : '');
+  }
   return { date: latest.date, takenAt: latest.takenAt, incrementAvailable, baselineDate: base ? base.date : null, counts, candidates, note };
 }
 
@@ -104,5 +122,8 @@ export function reportLine(result) {
   const tiers = result.incrementAvailable
     ? `候補${c.candidates}件（7日でほしいもの増${c.tier1}・ほしいもの累計${c.tier2}・7日で閲覧増${c.tier3}）`
     : `候補${c.candidates}件（ほしいもの累計のみ・増えた分は計算不可：写し${c.snapshotDays}日分）`;
-  return `写し${c.total}件・${tiers}・除外 クーポン${c.excludedCoupon}／ANTONIOLI ${c.excludedAntonioli}・不明${c.unknown}件・反応なし${c.noReaction}件（14日未満${c.newNoReaction}件は対象外）・候補の振り順は区分1＞区分2＞区分3`;
+  const stale = c.latestStaleList
+    ? '・最新の写しは一覧が古い印つき（増えた分は計算しない）'
+    : (c.staleSnapshots ? `・一覧が古い写し${c.staleSnapshots}日分は増えた分の基準から外した` : '');
+  return `写し${c.total}件・${tiers}・除外 クーポン${c.excludedCoupon}／ANTONIOLI ${c.excludedAntonioli}・不明${c.unknown}件・反応なし${c.noReaction}件（14日未満${c.newNoReaction}件は対象外）${stale}・候補の振り順は区分1＞区分2＞区分3`;
 }

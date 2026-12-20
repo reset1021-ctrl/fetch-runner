@@ -10,7 +10,7 @@ BUYMA 日次チェーンを GitHub Actions で回すための一式。リポジ�
 
 | ファイル | 役割 |
 |---|---|
-| `daily-chain.mjs` | 本体。5段を順に実行し、段の失敗で止め、最後に日報（注文一覧ブック「日次チェーン」タブ）へ1段1行を書く |
+| `daily-chain.mjs` | 本体。6段を順に実行し、段の失敗で止め、最後に日報（注文一覧ブック「日次チェーン」タブ）へ1段1行を書く。例外は最後の reaction だけ：前段が失敗しても実行するが、全体の結果は失敗のまま。1〜4段目が成功していない日の写しには「一覧が古い」印が付き増えた分の計算から外れ、試し運転（CHAIN_APPLY でない）の日は写しを残さない |
 | `gws-shim.mjs` | `hatch_gws_cli` 互換シム。5段は既定でこのシムを相対パスで呼ぶ（環境変数 `HATCH_GWS_CLI` で差し替え可能）。5段のシート読み書き（values get/update/append/clear の4操作）を googleapis＋サービスアカウントで受ける |
 | `state-sync.mjs` | 状態（latest／history／send-verify台帳）の Drive 同期。`download`／`upload`／`plan` |
 | `count-diff/compare.mjs` ほか4本 | チェーンの段1〜4（正本） |

@@ -93,6 +93,42 @@ const stale = NOW - 20 * DAY;  // 14日より古い
   check('写し：行に時刻と店と公開日が入る', snap.items.find(r => r[0] === '111')[3] === 300 && snap.items.find(r => r[0] === '111')[4] === 'BIFFI');
 }
 
+// --- 「一覧が古い」印（チェーン1〜4段目の失敗日の写しは増えた分の計算から外す） ---
+{
+  const m = parseMaterial([['商品ID', '仕入れ先', '閲覧', 'ほしいもの', '公開日'], ['111', 'BIFFI', '3', '1', '2026/11/01 10:00']]);
+  const at = new Map([['111', 300]]);
+  check('印：buildSnapshot の指定で staleList が付く', buildSnapshot(m, at, NOW, { staleList: true }).staleList === true);
+  check('印：指定が無ければ印は付かない', !buildSnapshot(m, at, NOW).staleList);
+}
+{
+  // 基準候補が印つきだけの日：増えた分は計算できない
+  const oldStale = { date: '2026-12-13', takenAt: NOW - 7 * DAY, staleList: true, items: [row('1', 10, 1, NOW - 7 * DAY)] };
+  const latest = { date: '2026-12-20', takenAt: NOW, items: [row('1', 12, 4, fresh)] };
+  const r = computePriority([oldStale, latest], NOW);
+  check('印：印つきの写しは基準に使わない（増分は計算不可）', r.incrementAvailable === false && r.baselineDate === null);
+  check('印：基準から外した事が注記と件数に出る', /一覧が古い/.test(r.note) && r.counts.staleSnapshots === 1 && r.counts.latestStaleList === false);
+  check('印：増分が無い間はほしいもの累計のみが候補（区分2）', r.candidates.length === 1 && r.candidates[0].tier === 2);
+}
+{
+  // 印つきより古い正常な写しがあれば、そちらを基準に使う
+  const older = { date: '2026-12-06', takenAt: NOW - 14 * DAY, items: [row('1', 10, 1, NOW - 14 * DAY)] };
+  const midStale = { date: '2026-12-13', takenAt: NOW - 7 * DAY, staleList: true, items: [row('1', 99, 99, NOW - 7 * DAY)] };
+  const latest = { date: '2026-12-20', takenAt: NOW, items: [row('1', 12, 4, fresh)] };
+  const r = computePriority([older, midStale, latest], NOW);
+  check('印：印つきを飛ばして古い正常な写しを基準にする', r.incrementAvailable === true && r.baselineDate === '2026-12-06');
+  check('印：基準が正常ならほしいもの増で区分1になる', r.candidates.find(c => c.id === '1')?.tier === 1);
+}
+{
+  // 最新の写し自体が印つき：増えた分は計算しない
+  const old = { date: '2026-12-13', takenAt: NOW - 7 * DAY, items: [row('1', 10, 1, NOW - 7 * DAY), row('2', 10, 0, NOW - 7 * DAY)] };
+  const latestStale = { date: '2026-12-20', takenAt: NOW, staleList: true, items: [row('1', 12, 4, fresh), row('2', 30, 0, fresh)] };
+  const r = computePriority([old, latestStale], NOW);
+  check('印：最新の写しが印つきなら増分は計算しない', r.incrementAvailable === false && r.baselineDate === null && r.counts.latestStaleList === true);
+  check('印：最新の印つきは注記に出る', /一覧が古い/.test(r.note));
+  check('印：最新の印つきでも候補は累計のみ（閲覧だけ増えた物は入らない）', r.candidates.length === 1 && r.candidates[0].id === '1' && r.candidates[0].tier === 2);
+  check('印：日報行にも最新の印つきが出る', /最新の写しは一覧が古い印つき/.test(reportLine(r)));
+}
+
 // --- 日報の1行 ---
 {
   const snaps = [{ date: '2026-12-20', takenAt: NOW, items: [row('1', 5, 2, fresh)] }];
