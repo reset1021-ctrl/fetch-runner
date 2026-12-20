@@ -5,6 +5,7 @@ import { google } from 'googleapis';
 import { append, replaceAll } from './sheets.mjs';
 import { profitOf, hoursAgo } from './ichihon-logic.mjs';
 import { isOrder } from './ichihon-send.mjs';
+import { checkSupplierWatch } from './supplier-watch-alive.mjs';
 import fs from 'node:fs';
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
 const OUT = '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU', ORD = '1et6MQyCe41WwstAKl7kPaHuiarUKOMEYNUGxii701VQ', RAW = process.env.RAW_SHEET_ID, EVERY = Number(process.env.EVERY_MIN || 10);
@@ -141,6 +142,8 @@ async function main() {
     const rs = JSON.parse(await (await g('runs?event=workflow_dispatch&per_page=10')).text()).workflow_runs; if (rs && !rs.some(r => r.status !== 'completed') && Date.now() - Math.max(0, ...rs.map(r => Date.parse(r.updated_at))) > 90 * 60000) { const d = await g('dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { mode: 'hourly' } }) }); await bad('取得の鎖', `90分動いていなかった。起こし直した（応答 ${d.status}）`); }
   } catch { say('取得の鎖の見張りは、この回は見られなかった'); }
   const old = (await read(RAW, "'状態'!A2:G")).map(r => [r[0], hoursAgo(r[6])]).filter(x => x[1] === null || x[1] > 30).map(x => x[0]); if (old.length) await bad('店の表', '30時間より古い店：' + old.join('・'));
+  // 変動検知の「生きている印」（移行第1段・2026-12-20）：Drive の印の最終成功時刻が30分より古ければ異常行を足す。印が読めない回は黙る（読み手の失敗で騒がない）
+  try { add.push(...await checkSupplierWatch(rows0)); } catch { say('変動検知の印は、この回は見られなかった'); }
   if (add.length) await append(ORD, '注文', OH, add); await replaceAll(OUT, '動作', ['注文の確認の時刻', '時刻(ms)', 'BUYMAにある注文の数'], [[jst(), Date.now(), list.length]]); await replaceAll(ORD, '最後に動いた時刻', ['注文の確認の時刻', 'BUYMAにある注文の数', '聞き方と結果'], [[jst(), list.length, tried.join(' ／ ')]]);
   // 作業進捗の「見張り」の赤い枠が読む1枚目の表：1日以内の新しい注文と異常。商品名と取引IDだけで、お客様の情報は書かない
   { const clean = x => String(x || '').replace(/[",\n]/g, ' '), R = [...rows0, ...add].filter(r => { const h = hoursAgo(r[0]); return h !== null && h < 24; }); await replaceAll(ORD, 'シート1', ['ENTO注文の見張り'], [[`更新 ${jst()}`], [`件数 一覧${seenIds.size - hookOnly}・窓口${via}・画面で見た取引${scr.length}・見えない${lost.length}`], ...waitingLines(list, Date.now(), unseen).map(s => [s]), ...R.filter(r => r[2] === '異常').slice(-10).map(r => [`異常 ${r[0]} ${clean(r[1])}：${clean(r[6])}`]), ...R.filter(r => r[2] === '受注' || r[2] === '仮受注').slice(-10).map(r => [`注文 ${r[0]} 取引ID ${clean(r[1])}：${clean(r[6])}（${r[2]}・${clean(r[18])}）`])]); }
