@@ -1,0 +1,56 @@
+name: daily-chain-recover
+# 日次チェーン（daily-chain.yml）の定時が走らなかった日に、自動で取り戻す段。
+#
+# 背景：GitHub Actions の schedule は高負荷時に遅延・破棄されることがあり、
+# 破棄された実行は記録も失敗通知も残らない。2026-12-20 朝、daily-chain の
+# 定時（06:07 JST）が一度も走っていなかったことが判明した（手動実行だけが残っていた）。
+# 検知は Apps Script 側の missedRunWatch（別基盤・日報と心拍の見張り）が担い、
+# 「起こす」段はこのワークフローが GitHub 内蔵の権限だけで担う。
+#
+# 認証：GITHUB_TOKEN（このワークフロー用に自動発行される）を使う。個人の PAT は
+# 使わない（Apps Script へ PAT を入れる旧方式は、ブラウザで値を貼り付けられず
+# 設定が詰まったため 2026-12-20 に廃止。PAT の期限管理も不要になった）。
+# workflow_dispatch は、GITHUB_TOKEN が起こしたイベントでも新しいランが作られる
+# 例外である（他のイベントは再帰防止で止まるが、workflow_dispatch と
+# repository_dispatch は対象外）。そのため GITHUB_TOKEN で daily-chain を
+# dispatch できる。根拠：GitHub 公式ドキュメント「Triggering a workflow」
+# （GITHUB_TOKEN のイベントは原則新しいランを作らないが workflow_dispatch /
+# repository_dispatch は例外）。
+#
+# 判定（daily-chain/recover-logic.mjs、Apps Script 版 missed-run-watch.gs の
+# 判断 mrwPickTodaySuccessRun_ / mrwConfirmDispatchedRun_ の移植）：
+#   今日（JST）すでに成功したランがある → 何もしない（本番を1日に2回走らせない）
+#   実行中・キュー済みのランがある → 何もしない（二重起動の防止）
+#   今日すでに dispatch されたランがある → 何もしない（1日1回の近似）
+#   実行一覧が読めない → 何もしない（確認できない時は呼ばない）
+#   どれでもない → daily-chain を本番（apply=yes）で dispatch し、
+#                  実行一覧に新しいランが載ったか最大3回まで見て確かめる
+on:
+  schedule:
+    # daily-chain の定時 06:07 JST の後、2回見る（30分後と1時間30分後）。
+    # チェーン本体は通常10〜20分で終わるため、06:37 の時点で成功ランが
+    # 無ければ「定時が破棄された」とみて取り戻す。07:37 は、06:37 の回自体が
+    # 破棄された場合の受け直し（dispatch 済みなら二重には起こさない）。
+    - cron: '37 21 * * *' # 06:37 JST
+    - cron: '37 22 * * *' # 07:37 JST
+  workflow_dispatch:
+permissions:
+  # GITHUB_TOKEN で同一リポジトリの workflow_dispatch を打つために必要。
+  actions: write
+  contents: read
+concurrency:
+  group: daily-chain-recover
+  cancel-in-progress: false
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 今日の成功ランを確認し、無ければ daily-chain を起こす
+        run: node daily-chain/recover.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
