@@ -27,6 +27,12 @@ export const STATE_FILES = [
   ['count-diff/prune-results/history.jsonl', 'count-diff__prune-results__history.jsonl'],
   ['send-verify/state/send-verify-ledger.json', 'send-verify__state__send-verify-ledger.json'],
   ['send-verify/state/last-check-summary.json', 'send-verify__state__last-check-summary.json'],
+  // reaction（反応の写し・優先候補。2026-12-20 論点7）：写しの蓄積が正本。
+  // 同期しないと GitHub Actions の実行ごとに写しが1日目からやり直しになり、
+  // 「直近7日の増えた分」が永遠に計算できない。
+  ['reaction/snapshots.jsonl', 'reaction__snapshots.jsonl'],
+  ['reaction/results/latest.json', 'reaction__results__latest.json'],
+  ['reaction/history.jsonl', 'reaction__history.jsonl'],
 ];
 
 const mode = process.argv[2], root = process.argv[3];

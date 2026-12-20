@@ -151,7 +151,10 @@ row[col] = String(val).trim(); prov[col] = source;
 // 0) 過去の材料表スナップショットに、この商品IDの行そのものがあれば丸ごと使う
 const past = ctx.pastById.get(id);
 if (past) {
-for (const col of MATERIAL_HEADER) set(col, past[col], '過去の材料表スナップショット');
+for (const col of MATERIAL_HEADER) {
+if (col === 'カート') continue; // カートは未取得（空）。丸ごと復元でも過去の写しを戻さない（2026-12-20 論点7・Claudeダブルチェック）
+set(col, past[col], '過去の材料表スナップショット');
+}
 return finishRow(id, row, prov, ['過去スナップショットに完全な行があったため丸ごと復元']);
 }
 
@@ -182,7 +185,7 @@ set('ブランド', cur['brand'], '今の出品');
 set('商品名', cur['name'], '今の出品');
 set('閲覧', cur['view'], '今の出品');
 set('ほしいもの', cur['wish'], '今の出品');
-set('カート', cur['cart'], '今の出品');
+// カートは取得できないため未取得（空）のままにする。「今の出品」のカート列は古い写しなので材料へ写さない（2026-12-20 論点7）
 if (cur['pub']) set('公開日', String(cur['pub']).replace('T', ' ').replace(/-/g, '/'), '今の出品');
 }
 // 仕入れ先は管理番号の前半からも導ける (例: BIFFI-... → BIFFI)

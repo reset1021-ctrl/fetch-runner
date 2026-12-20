@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// BUYMA 日次チェーン：compare → rebuild-listed → realign → realign-prune → send-verify を
+// BUYMA 日次チェーン：compare → rebuild-listed → realign → realign-prune → send-verify → reaction を
 // 1本の流れとして順に実行する（AIは使わない）。
 // 決まり（Claudeとの合意）：
 //   - どこかの段が止まったら（終了コード3・想定外のコード・起動失敗・時間切れ）、
@@ -75,6 +75,15 @@ const stages = [
     }),
     ok: [0, 2],
     counts: ({ out }) => { const s = lastJson(out); const c = s?.counts; if (!c) return ''; const extra = (c.superseded || c.api_failed || c.known) ? `（画面上書き${c.superseded ?? 0}・API失敗${c.api_failed ?? 0}・既知${c.known ?? 0}）` : ''; return `確認できた${c.verified ?? 0}件・判定待ち${c.pending ?? 0}件・効いていない${c.mismatch ?? 0}件${extra}・証拠なし${c.unverifiable ?? 0}件`; },
+  },
+  {
+    // 反応の写し・優先候補（2026-12-20 論点7・第1段）。材料表の反応を日付つきで蓄積し、
+    // 直近7日の増えた分で優先候補リストを作る。レポートのみで、送信には直結させない。
+    // 置き場所は daily-chain/reaction/（写しと結果は state-sync で Drive と同期する）。
+    id: 'reaction', label: 'reaction（反応の写し・優先候補）', timeoutMs: 15 * 60e3,
+    cmd: () => ({ file: 'node', args: [path.join(HERE, 'reaction', 'reaction-snapshot.mjs')] }),
+    ok: [0],
+    counts: () => { const r = readJson(path.join(HERE, 'reaction', 'results', 'latest.json')); if (!r?.counts) return ''; const c = r.counts; const tiers = r.incrementAvailable ? `候補${c.candidates}件（7日でほしいもの増${c.tier1}・ほしいもの累計${c.tier2}・7日で閲覧増${c.tier3}）` : `候補${c.candidates}件（ほしいもの累計のみ・増えた分は計算不可：写し${c.snapshotDays}日分）`; return `写し${c.total}件・${tiers}・除外 クーポン${c.excludedCoupon}／ANTONIOLI ${c.excludedAntonioli}・不明${c.unknown}件・反応なし${c.noReaction}件（14日未満${c.newNoReaction}件は対象外）・候補の振り順は区分1＞区分2＞区分3`; },
   },
 ];
 

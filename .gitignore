@@ -1,0 +1,8 @@
+# 実行時の状態ファイル（正本は Drive 同期側。公開リポジトリへ上げない）
+# 反応スナップショット（2026-12-20 論点7）：日々の写し・結果・履歴は state-sync で Drive と同期する
+daily-chain/reaction/snapshots.jsonl
+daily-chain/reaction/history.jsonl
+daily-chain/reaction/results/
+daily-chain/reaction/self-view-experiment.json
+
+node_modules/

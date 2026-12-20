@@ -1,5 +1,5 @@
 name: daily-chain
-# BUYMA 日次チェーン（compare → 今の一覧の作り直し → realign → realign-prune → send-verify）を
+# BUYMA 日次チェーン（compare → 今の一覧の作り直し → realign → realign-prune → send-verify → reaction）を
 # プログラムだけで回す。AIは使わない（12/24以降もClaude/Muse の枠に頼らない形）。
 #
 # 形は既存ワークフロー（fetch.yml / supplier-full.yml）と同じ：

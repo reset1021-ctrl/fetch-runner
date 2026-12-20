@@ -39,7 +39,7 @@ export function reconcile(cur, rows) {
     if (r[5] !== 'public') { if (c) { byId.delete(id); del++; } continue; }
     const g = re => (String(r[6] || '').match(re) || [])[1] || '', price = Number(g(/"price":(\d+)/)) || null;
     if (c) { if (price && price !== c.now) { c.now = price; upd++; } if (r[3]) c.ref = r[3]; c.raw = r[6]; }
-    else { byId.set(id, { id, ref: r[3] || '', sku: g(/"style_numbers":\[\{"number":"([^"]+)"/), brand: '', name: g(/"name":"([^"]*)"/), shop: g(/"buying_shop_name":"([^"]*)"/), url: g(/"shop_urls":\[\{[^}]*"url":"([^"]+)"/), now: price, old: null, view: 0, wish: 0, cart: 0, raw: r[6] }); add++; }
+    else { byId.set(id, { id, ref: r[3] || '', sku: g(/"style_numbers":\[\{"number":"([^"]+)"/), brand: '', name: g(/"name":"([^"]*)"/), shop: g(/"buying_shop_name":"([^"]*)"/), url: g(/"shop_urls":\[\{[^}]*"url":"([^"]+)"/), now: price, old: null, view: 0, wish: 0, cart: null, raw: r[6] }); add++; }
   }
   const live = new Map(); for (const [id, r] of last) live.set(id, { state: r[5], at: updAt(r) });   // 商品ごとに「いちばん新しい知らせ」の状態と時刻。停止の関門（stopGate）が「停止を送った後に公開へ戻ったか」を見るために使う（2026-12-19）
   return { cur: [...byId.values()], bad, add, del, upd, live };
@@ -109,7 +109,7 @@ export async function sendPlan({ fresh = async () => true, P, cap, mode, read, a
   for (const c of t ? danger.slice(0, 1) : danger) { if (!go()) break; if (await stop(c)) { n--; ng = 0; } else if ((last !== 422 && ++ng >= 3) || t) { stopOk = false; break; } }
   if (!stopOk) say('送信：「停止」が通らない。削除は使わず、停止だけ取りやめた');
   // 新規を先に全部、そのあと値段の変更（反応がある出品→値段の差が大きい順）
-  const AD = t ? P.add.slice(0, 1) : P.add, heat = c => (c.wish || 0) * 10 + (c.cart || 0) * 20 + (c.view || 0), gap = c => c.now ? Math.abs(c.now - c.price) / c.now : 0, off = c => c.fix && c.fix.off ? 1 : 0;   // 在庫の無いサイズを買える状態にしている物を、いちばん先に直す
+  const AD = t ? P.add.slice(0, 1) : P.add, heat = c => (c.wish || 0) * 10 + (c.view || 0), gap = c => c.now ? Math.abs(c.now - c.price) / c.now : 0, off = c => c.fix && c.fix.off ? 1 : 0;   // 在庫の無いサイズを買える状態にしている物を、いちばん先に直す
   const CH = (t ? P.change.slice(0, 1) : [...P.change].sort((a, b) => off(b) - off(a) || heat(b) - heat(a) || gap(b) - gap(a))).slice(0, CHG); let w = 0;
   const isRed = c => !!c.red, change = async list => { ng = 0; for (const c of list) { if (!go()) break; if (!t && !(await fresh(c, '変更'))) continue; if (await post('変更', c, full(c.raw, c.id, 'publish', c.price, c.fix))) ng = 0; else if (last !== 422 && ++ng >= 10) { say('送信：値段の変更が続けて通らないので取りやめた'); break; } } };   // 中身の誤り（422）はその1件だけの事なので、残りは続ける
   // 今の値段だと赤字になる出品は、新規より先に直す（1日の枠の外）。5,000件に届くまでは新規→値段、届いた後は値段→入れ替えの順（入れ替えが枠を使い切って値段が古くなるのを防ぐ）

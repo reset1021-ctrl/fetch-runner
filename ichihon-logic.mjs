@@ -57,8 +57,9 @@ export function costOf(shopName, shop, price, cur, dutyKind, fx, rates) {
 export const multOf = (sku, now = Date.now()) => { if (now < Date.parse('2026-12-17T00:00:00+09:00')) return 1.2; let h = 2166136261; for (const c of 'b' + N(sku)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; h ^= h >>> 15; h = Math.imul(h, 2246822507) >>> 0; h ^= h >>> 13; return [1.15, 1.2, 1.3][(h >>> 0) % 3]; };
 export const priceOf = (cost, m, k = 1.2) => m && m.cnt > 0 ? Math.floor((m.min - 10) / 10) * 10 : Math.ceil(cost * k / 10) * 10;
 // 点数：お客さんの反応（今の出品だけ）＞利益の大きさ＞他店の数（需要の目安）＞利益率
+// カートは公開ページに数字が無く取得できないため、2026-12-20（論点7の決定）から「未取得」として点数に入れない
 export function score(profit, price, cnt, re = {}) {
-  let s = 0; if (re.cart > 0) s += 8; if (re.wish > 0) s += 5 + Math.min(3, re.wish - 1); if (re.view >= 3) s += 1;
+  let s = 0; if (re.wish > 0) s += 5 + Math.min(3, re.wish - 1); if (re.view >= 3) s += 1;
   s += profit >= 50000 ? 3 : profit >= 20000 ? 2 : profit >= 5000 ? 1 : 0; s += cnt >= 3 ? 2 : cnt >= 1 ? 1 : 0; if (profit / price >= 0.1) s += 1;
   return s;
 }
@@ -81,7 +82,7 @@ export function plan(current, candidates, cap) {
   // 同じ点なら今の出品を残す（意味のない入れ替えをしない）
   const all = keep.concat(cands).sort((a, b) => b.score - a.score || (b.live || 0) - (a.live || 0) || b.profit - a.profit);
   const room = Math.max(0, cap - hold.length), top = all.slice(0, room), rest = all.slice(room);
-  for (const r of rest) if (r.live) { if (r.wish > 0 || r.cart > 0) { top.push(r); } else { stop.push({ ...r, why: '上位に入らない' }); bump('停止：上位に入らない'); } }
+  for (const r of rest) if (r.live) { if (r.wish > 0) { top.push(r); } else { stop.push({ ...r, why: '上位に入らない' }); bump('停止：上位に入らない'); } }
   while (top.length > room) { let i = top.length - 1; while (i >= 0 && top[i].live) i--; if (i < 0) break; top.splice(i, 1); }
   const change = top.filter(r => r.live && r.price !== r.now), same = top.filter(r => r.live && r.price === r.now), add = top.filter(r => !r.live);
   return { top, change, same, add, stop, hold, why };

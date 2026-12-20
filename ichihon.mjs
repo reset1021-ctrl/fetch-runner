@@ -135,7 +135,7 @@ async function main() {
   { let z = 0; for (const [k, v] of best) if (NEW_HOLD_SHOPS.has(v.shop) || !IMAGE_OK_SHOPS.has(v.shop)) { best.delete(k); z++; } if (z) say(`画像の確かめ待ちで新規を止めている店 ${names.filter(s => NEW_HOLD_SHOPS.has(s) || !IMAGE_OK_SHOPS.has(s)).length}店・候補 ${z}件（出品中の物はそのまま続ける）`); }
 
   // 今の出品：仕入れ先の今の値段・在庫を当てる
-  let cur = (await read(OUT, "'今の出品'!A2:M")).filter(r => r[0]).map(r => ({ id: r[0], ref: r[1], sku: r[2] || '', brand: r[3], name: r[4], shop: ALIAS[r[5]] || r[5] || '', url: r[6], now: num(r[7]), old: num(r[8]), view: num(r[9]) || 0, wish: num(r[10]) || 0, cart: num(r[11]) || 0, pub: r[12] || '' }));
+  let cur = (await read(OUT, "'今の出品'!A2:M")).filter(r => r[0]).map(r => ({ id: r[0], ref: r[1], sku: r[2] || '', brand: r[3], name: r[4], shop: ALIAS[r[5]] || r[5] || '', url: r[6], now: num(r[7]), old: num(r[8]), view: num(r[9]) || 0, wish: num(r[10]) || 0, cart: null, pub: r[12] || '' }));   // カートは取得できないので未取得（null）。「今の出品」のカート列は古い写しのため読まない（2026-12-20 論点7）
   if (cur.length < 1000) throw new Error('今の出品が読めていない疑いのため止める');
   // 結果の表が読めない間は、計画は控えの一覧で出す。本番（yes）は結果を確かめられないので始めない
   const hook = API_LOG ? await readHook(LIVE === 'yes') : []; if (!hook.length) { say('BUYMAからの結果の表が読めない（計画だけ続ける）'); if (LIVE === 'yes') throw new Error('結果の表が読めないので本番を始めない'); }
@@ -149,7 +149,7 @@ async function main() {
   say(`BUYMAからの結果を反映：増えた ${rec.add}・減った ${rec.del}・値段が変わった ${rec.upd} → 今の出品 ${cur.length}件`);
   // 反応（閲覧・ほしいもの）：公開の商品ページから読み直した新しい数字を使う（12/15 22:18 陽貴さん「進めて」）
   const RXH = ['商品ID', '閲覧', 'ほしいもの', 'カート', '時刻(ms)'], rx = new Map(), putRx = x => { const o = rx.get(String(x[0])); if (x[0] && num(x[4]) && (!o || num(o[4]) <= num(x[4]))) rx.set(String(x[0]), x); };
-  (await read(OUT, "'反応'!A2:E", false)).forEach(putRx); const useRx = () => { for (const c of cur) { const x = rx.get(String(c.id)); if (x) { c.view = num(x[1]) || 0; c.wish = num(x[2]) || 0; c.cart = num(x[3]) || 0; } } }; useRx();
+  (await read(OUT, "'反応'!A2:E", false)).forEach(putRx); const useRx = () => { for (const c of cur) { const x = rx.get(String(c.id)); if (x) { c.view = num(x[1]) || 0; c.wish = num(x[2]) || 0; c.cart = null; } } }; useRx();   // カートは未取得（null）で固定。反応タブのカート列は過去の写しが残っていても使わない
   // 注文：新しい注文と、状態が変わった注文だけを「注文」タブへ（原価は計画を出した後に足す。お客様の情報は書かない）
   const orders = ordersOf(hook);
   // 送って失敗した品と、結果待ちの品は、すぐには送り直さない
@@ -201,9 +201,9 @@ async function main() {
     const words = new Set([...got.values()].filter(x => Date.now() - num(x[2]) < 3 * 864e5).flatMap(x => String(x[3] || '').split(' ').filter(Boolean))); hot = hotMatch(words, [...best.keys(), ...cur.map(c => N(c.sku))]);
     say(`売れ筋の逆引き：今回読んだ ${add.length}ページ・品番らしい文字 ${words.size}個 → うちの候補に当たり ${[...best.keys()].filter(k => hot.has(k)).length}件・今の出品に当たり ${cur.filter(c => hot.has(N(c.sku))).length}件 ${hotStop}`);
   } catch (e) { say('売れ筋の逆引きは読めなかった（本体は続ける）：' + String(e && e.message || e).slice(0, 80)); }
-  const likes = {}; for (const c of cur) { const b = N(c.brand).slice(0, 6); likes[b] = (likes[b] || 0) + c.view + c.wish * 10 + c.cart * 20; }
+  const likes = {}; for (const c of cur) { const b = N(c.brand).slice(0, 6); likes[b] = (likes[b] || 0) + c.view + c.wish * 10; }
   const want = []; const day = 864e5, stale = (k, d) => { const m = minOf.get(k); return !m || Date.now() - m.at > d * day; };
-  for (const c of cur) if (!c.state && (stale(N(c.sku), 1) || !v2(minOf.get(N(c.sku))))) want.push({ sku: c.sku, brand: c.brand, p: (v2(minOf.get(N(c.sku))) ? 1e9 : 2e9) + (c.now && c.cost && profitOf(c.now, c.cost) <= set.min ? 5e8 : 0) + c.cart * 100 + c.wish * 10 + c.view });
+  for (const c of cur) if (!c.state && (stale(N(c.sku), 1) || !v2(minOf.get(N(c.sku))))) want.push({ sku: c.sku, brand: c.brand, p: (v2(minOf.get(N(c.sku))) ? 1e9 : 2e9) + (c.now && c.cost && profitOf(c.now, c.cost) <= set.min ? 5e8 : 0) + c.wish * 10 + c.view });
   for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
   let catWait = 0;   // カタログの候補も下の上位だけの確かめに入れ、先に見る
   // 候補は全部は確かめない。足りない数÷合格率だけ、点数の高い順に見る（12/17 陽貴さん）。1日に見た数は「最安」の表から数える。利益が出ないと分かった物は、仕入れ値が下がって利益が出る形になった時だけ見直す
@@ -236,7 +236,7 @@ async function main() {
     if (hotStop) break; const k = w.id ? '#' + w.id : N(w.sku); if (asked.has(k)) continue; if (left() < (blocked ? 6 : LIVE === 'yes' ? 21 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
     if (w.id) {   // 反応の読み直し。読めない時は前の数字のまま
       if (rng >= 10) continue; let s2 = 0, b2 = ''; try { const x = await fetch(`https://www.buyma.com/item/${w.id}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s2 = x.status; b2 = s2 === 200 ? await x.text() : ''; } catch { }
-      if (s2 === 403 || s2 === 429) { stopWhy = `BUYMAが${s2}を返したので止めた`; break; } const z = reaction(b2); if (z) { const row = [w.id, z.view, z.wish, num((rx.get(w.id) || [])[3]) || 0, Date.now()]; rbuf.push(row); putRx(row); rn++; rng = 0; } else rng++; await sleep(2500); continue;
+      if (s2 === 403 || s2 === 429) { stopWhy = `BUYMAが${s2}を返したので止めた`; break; } const z = reaction(b2); if (z) { const row = [w.id, z.view, z.wish, '', Date.now()]; rbuf.push(row); putRx(row); rn++; rng = 0; } else rng++;   // カートは公開ページに数字が無いので取得しない。空（未取得）で記録し、前の値を写さない（2026-12-20 論点7） await sleep(2500); continue;
     }
     let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
@@ -253,7 +253,7 @@ async function main() {
     const m = minOf.get(N(c.sku)); if (!v2(m)) { c.state = 'hold'; c.why = '他店の数え直し待ち'; waitCur++; continue; }
     const j = judge(c.cost, m, set, c.pub ? 1.2 : multOf(c.sku)); if (j.no && j.no.startsWith('利益が大きすぎ')) { c.state = 'hold'; c.why = j.no; continue; }
     Object.assign(c, j, { cnt: m.cnt }); if (j.no) {   // 最安は取れない。今の値段で利益が出ているなら危なくはないので、枠がいっぱいになるまでは今の値段で残す（並びは一番下）。今の値段でも利益が無ければ停止
-      const np = c.now ? profitOf(c.now, c.cost) : 0; if (np > set.min) { c.state = 'ok'; c.price = c.now; c.profit = np; c.score = -5 + (c.cart ? 2 : 0) + (c.wish ? 1 : 0); c.why = '最安が取れない（枠がいっぱいになったら入れ替え）'; late++; } else if (c.shop === 'Feuille_Shop' && c.cost) { c.state = 'ok'; c.price = priceOf(c.cost, null, 1.2); c.profit = profitOf(c.price, c.cost); c.score = -5; c.why = '通貨の間違いで安すぎた値段を、利益の出る値段に直す（最安ではない）'; late++; } else { c.state = 'stop'; c.why = '今の値段で赤字か利益1,000円以下'; } } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c) + (hot.has(N(c.sku)) ? 3 : 0) + coldPenalty(c.pub, rx.get(String(c.id))); }
+      const np = c.now ? profitOf(c.now, c.cost) : 0; if (np > set.min) { c.state = 'ok'; c.price = c.now; c.profit = np; c.score = -5 + (c.wish ? 1 : 0); c.why = '最安が取れない（枠がいっぱいになったら入れ替え）'; late++; } else if (c.shop === 'Feuille_Shop' && c.cost) { c.state = 'ok'; c.price = priceOf(c.cost, null, 1.2); c.profit = profitOf(c.price, c.cost); c.score = -5; c.why = '通貨の間違いで安すぎた値段を、利益の出る値段に直す（最安ではない）'; late++; } else { c.state = 'stop'; c.why = '今の値段で赤字か利益1,000円以下'; } } else { c.state = 'ok'; c.score = score(j.profit, j.price, m.cnt, c) + (hot.has(N(c.sku)) ? 3 : 0) + coldPenalty(c.pub, rx.get(String(c.id))); }
   }
   for (const [k, x] of best) { const m = minOf.get(k); if (!v2(m)) { waitCand++; continue; } const j = judge(x.cost, m, set, multOf(x.sku)); if (j.no) { drop[j.no] = (drop[j.no] || 0) + 1; continue; } if (hid(m, j.price)) { drop[HID] = (drop[HID] || 0) + 1; continue; } cands.push({ ...x, ...j, cnt: m.cnt, min: m.min, score: score(j.profit, j.price, m.cnt) + (hot.has(k) ? 3 : 0) }); }
   if (catBest.size) {   // カタログ候補の結果（出品はしない）
@@ -285,7 +285,7 @@ async function main() {
   if (!LIVE) {
     const g = (x, k) => (String(x || '').match(new RegExp('"' + k + '":"?([^",}]*)')) || [])[1] || '', say2 = new Map(); for (const [k, L] of [['変更', P.change], ['停止', P.stop], ['そのまま', P.same], ['判断できない', P.hold]]) for (const c of L) say2.set(String(c.id), [k, c.price ?? '', c.why || '', c.red ? 'はい' : '', c.fix ? (c.fix.rebuild ? 'サイズの入れ直し' : '在庫の無いサイズの直し') : '']);
     const MH = ['商品ID', '管理番号', '仕入れ先', '品番', 'ブランド', '商品名', '種類番号', '今の値段', '計算した値段', '判定', '理由', '今の値段だと赤字か利益1,000円以下', 'サイズの直し', '原価', '今の値段の利益', '計算した値段の利益', '他店最安', '他店の数', '他店を確かめた時刻', '仕入れ先の値段', '通貨', '仕入れ先の在庫', '仕入れ先の今のサイズ', '仕入れ先を見た時刻', '閲覧', 'ほしいもの', 'カート', '公開日', '出品の期限', '仕入れ先URL'];
-    const M = cur.map(c => { const m = minOf.get(N(c.sku)), x = say2.get(String(c.id)) || ['', '', '', '', ''], np = c.now && c.cost ? profitOf(c.now, c.cost) : '', cp = x[1] && c.cost ? profitOf(x[1], c.cost) : ''; return [String(c.id), c.ref || '', c.shop || '', c.sku || '', c.brand || '', c.name || '', g(c.raw, 'category_id'), c.now ?? '', x[1], x[0], x[2], x[3], x[4], c.cost ?? '', np, cp, m ? m.min || '' : '', m ? m.cnt : '', m ? jst(m.at) : '', c.m_price ?? '', c.m_cur || '', c.m_stock || '', c.m_sizes || '', c.m_at || '', c.view ?? '', c.wish ?? '', c.cart ?? '', c.pub || '', g(c.raw, 'available_until'), c.url || '']; });
+    const M = cur.map(c => { const m = minOf.get(N(c.sku)), x = say2.get(String(c.id)) || ['', '', '', '', ''], np = c.now && c.cost ? profitOf(c.now, c.cost) : '', cp = x[1] && c.cost ? profitOf(x[1], c.cost) : ''; return [String(c.id), c.ref || '', c.shop || '', c.sku || '', c.brand || '', c.name || '', g(c.raw, 'category_id'), c.now ?? '', x[1], x[0], x[2], x[3], x[4], c.cost ?? '', np, cp, m ? m.min || '' : '', m ? m.cnt : '', m ? jst(m.at) : '', c.m_price ?? '', c.m_cur || '', c.m_stock || '', c.m_sizes || '', c.m_at || '', c.view ?? '', c.wish ?? '', '', c.pub || '', g(c.raw, 'available_until'), c.url || '']; });   // カート列（c.cart の位置）は未取得のため常に空で書き出す。0も過去の値も書かない（2026-12-20 論点7・Claudeダブルチェック）
     await replaceAll(OUT, '渡す材料', MH, M);
     const RW = cur.map(c => { const x = String(c.raw || ''); return [String(c.id), x.slice(0, 45000), x.slice(45000, 90000), jst()]; }), RH2 = ['商品ID', '出品の中身（全項目）', '続き', '書いた時刻']; await replaceAll(OUT, '渡す材料の中身', RH2, RW.slice(0, 400)); for (let i = 400; i < RW.length; i += 400) await append(OUT, '渡す材料の中身', RH2, RW.slice(i, i + 400));
     const H24 = M.filter(x => x[18] && (hoursAgo(x[18]) ?? 99) <= 24).length, S6 = M.filter(x => x[23] && (hoursAgo(x[23]) ?? 99) <= 6).length, S24 = M.filter(x => x[23] && (hoursAgo(x[23]) ?? 99) <= 24).length;
