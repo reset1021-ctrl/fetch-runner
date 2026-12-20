@@ -273,8 +273,10 @@ def main():
                            why=str(e)[:80])
         marker(stage="upload", accepted=True)
     else:
-        qname = (f"supplier-watch__quarantine-{args.shop}-"
-                 f"{now_iso()[:10]}.json")
+        # 隔離ファイルは店ごとの固定名（更新で使い回す）。日付入りの新規作成は
+        # 状態フォルダ側でサービスアカウントの作成が 403 になるため。
+        # 中身がどの実行の物かは accepted.json と実行ログで追える。
+        qname = f"supplier-watch__quarantine-{args.shop}.json"
         try:
             drive.upload(folder_id, qname, state_path)
         except Exception as e:
