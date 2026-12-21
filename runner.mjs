@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { replaceAll, append, readCol, readRange, writeInPlace } from './sheets.mjs';
 import { INCREMENTAL_SHOPS, runIncremental } from './incremental.mjs';
 import { lnccCode } from './lncc-code.mjs';
+import { STOCK_CHANGE_HEADER, stockChangeRows, pruneStockChanges } from './stock-change.mjs';
 import { kakunin } from './kakunin.mjs';
 import { takai } from './takai.mjs';
 import { NO_FETCH, guardGet, guardedFetch } from './no-fetch.mjs';   // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1）
@@ -125,7 +126,12 @@ async function shopify() {
       complete = k >= use.length; next = complete ? 0 : k; nextPage = complete ? 0 : pg;
     }
     const rows = [...byH.values()];
-    if (RAW && rows.length) await inOrder(() => replaceAll(RAW, 'S_' + shop, H, rows));
+    if (RAW && rows.length) {
+      // 差し替えの直前に前の値と比べて、在庫があり⇔なしで変わった行だけを「在庫の変化」へ残す（2026-12-21 Claude決定。stock-change.mjs）
+      const changes = stockChangeRows(shop, await readRange(RAW, `'S_${shop}'!A2:P`), rows);
+      await inOrder(async () => { await replaceAll(RAW, 'S_' + shop, H, rows); if (changes.length) await recordStockChanges(changes); });
+      if (changes.length) say(`${shop}：在庫の変化 ${changes.length}件を記録`);
+    }
     sum.push([shop, r.st, rows.length, target, cur, how, complete]);
     state.push([shop, complete ? 'はい' : 'いいえ', rows.length, target, how, cur, jst(), next, nextPage]);
   }));
@@ -133,6 +139,16 @@ async function shopify() {
   for (const [s, st, n, target, cur, how, complete] of sum)
     say(`${s}：応答 ${st}・商品 ${n}件（目安 ${target}件・${complete ? '全部' : '一部'}）・${how}・通貨 ${cur || '不明'}`);
   say(`合計 ${sum.reduce((a, x) => a + x[2], 0)}件`);
+}
+
+// 「在庫の変化」タブへ追記する（無ければ作る）。30日より古い行は、このついでに捨てる。
+// 古い行を捨てた回だけタブを書き直し、それ以外は末尾へ足すだけ（書き込み回数を増やさない）。
+// 記録だけで、知らせは付けない。
+async function recordStockChanges(changes) {
+  const old = await readRange(RAW, `'在庫の変化'!A2:G`);
+  const kept = pruneStockChanges(old, Date.now());
+  if (kept.length < old.length) await replaceAll(RAW, '在庫の変化', STOCK_CHANGE_HEADER, [...kept, ...changes]);
+  else await append(RAW, '在庫の変化', STOCK_CHANGE_HEADER, changes);
 }
 
 // ===== BUYMA：品番ごとの他店最安 =====
