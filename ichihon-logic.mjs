@@ -178,6 +178,15 @@ export function screenOpRow(r) {
   const id = String((r || [])[0] || '');
   return { kind, ref: '画面操作-' + id, id, at: jstMs((r || [])[2]), ok: true, tried: true, uid: '', price: num((r || [])[4]), sku: '' };
 }
+// 画面操作の最新時刻を商品IDごとに集める（readSent の戻り＝sentRow と screenOpRow を混ぜた配列から、画面操作分だけを抜く。ref が「画面操作-」で始まる物が画面操作分）
+// 画面で直した内容は webhook の土台に残らないため、「土台より後の画面操作があるか」が土台の鮮度の判定に要る（2026-12-21）
+export function screenOpLatest(sent) {
+  const m = new Map();
+  for (const s of sent || []) { if (!s || !s.id || !String(s.ref || '').startsWith('画面操作-')) continue; const at = num(s.at) || 0; if (at > (m.get(String(s.id)) || 0)) m.set(String(s.id), at); }
+  return m;
+}
+// 土台（webhook の最新レコード）より後の画面操作があるか。どちらかの時刻が取れていない時は「無い」側（土台を従来どおり使う）。同じ時刻は「後」ではない
+export const baseStaleByScreenOp = (baseAt, screenAt) => !!(num(baseAt) && num(screenAt) && num(screenAt) > num(baseAt));
 export function sentRow(r, matSku, shops) {
   const ref = String((r || [])[0] || ''), kind = sentKind(ref), res = String((r || [])[3] || '').trim();
   return { kind, ref, id: String((r || [])[1] || ''), at: jstMs((r || [])[2]), ok: /^(accepted|受付)/.test(res), tried: !/^未送信/.test(res), uid: (res.match(/accepted\s+(\S+)/) || [])[1] || '', price: num((r || [])[4]), sku: kind === '新規' ? (matSku || sentSku(ref, shops)) : '' };

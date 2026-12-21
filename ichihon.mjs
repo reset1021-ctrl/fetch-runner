@@ -10,7 +10,7 @@ import { buymaSearch, mergeSearchResults, V2, colorFieldFallback, fetchBuymaPage
 import { recheckForm1, colorWordsOf, ownColors } from './form1.mjs';
 import { FORBIDDEN_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore, imageNgShop, orderCand, RECHECK_CAP } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, screenOpLatest, baseStaleByScreenOp, jstMs, candScore, chainMore, imageNgShop, orderCand, RECHECK_CAP } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -142,6 +142,9 @@ async function main() {
   const hook = API_LOG ? await readHook(LIVE === 'yes') : []; if (!hook.length) { say('BUYMAからの結果の表が読めない（計画だけ続ける）'); if (LIVE === 'yes') throw new Error('結果の表が読めないので本番を始めない'); }
   const ngNew = hook.filter(h => h[4] && h[5] && !/^(public|buyer_suspended|in_review|draft|deleted|expired|sold_out)$/.test(h[5]) && Date.now() - Date.parse(h[0]) < 864e5).map(h => h[5]);
   const rec = reconcile(cur, hook); cur = rec.cur; for (const c of cur) c.shop = ALIAS[c.shop] || c.shop;
+  // 画面操作（送信済みブック「画面操作」タブ）が土台より後にある出品は、土台が古い（画面で直した内容は土台に残らない）。色の判定では土台を使わずタイトルに倒す（2026-12-21 20:02 Claude決定。値段で土台を使わない決まりと同じ考え方）
+  const scrAt = screenOpLatest(await readSent(false)), staleBase = c => baseStaleByScreenOp(c.baseAt, scrAt.get(String(c.id)));
+  { const n = cur.filter(c => c.raw && staleBase(c)).length; if (n) say(`土台より後の画面操作がある出品 ${n}件（色の判定では土台を使わずタイトルで読む）`); }
   // 停止を送って受け付けられたのに、BUYMAからの結果がまだ届いていない出品は、この回では触らない（値段の変更で公開に戻すのを防ぐ。12/16 7:45）
   { const lastSend = new Map(), lastStopAt = new Map(), timed = []; for (const r of await read(OUT, "'送信記録'!A2:I", false)) if (r[2] && /^20[01]$/.test(String(r[6]))) timed.push([num(r[8]) || jstMs(r[0]), String(r[2]), r[1]]); for (const s of await readSent(false)) if (s.ok && s.id) timed.push([s.at, s.id, s.kind]); timed.sort((a, b) => a[0] - b[0]); for (const [at, id, kind] of timed) { lastSend.set(id, kind); if (kind === '停止') lastStopAt.set(id, at); }
     // 今の一覧（実物）で出品中の物は、送信記録が停止でも外さない（2026-12-19。画面で公開へ戻した物が、送信記録だけを見て材料表から消える取り合いの直し。判定の本体は stopGate）。一覧が読めない・極端に少ない時はこの関門には使わず、知らせの時刻による守り（stopGate の2つ目）に任せる
@@ -204,7 +207,7 @@ async function main() {
   } catch (e) { say('売れ筋の逆引きは読めなかった（本体は続ける）：' + String(e && e.message || e).slice(0, 80)); }
   const likes = {}; for (const c of cur) { const b = N(c.brand).slice(0, 6); likes[b] = (likes[b] || 0) + c.view + c.wish * 10; }
   const want = []; const day = 864e5, stale = (k, d) => { const m = minOf.get(k); return !m || Date.now() - m.at > d * day; };
-  for (const c of cur) if (!c.state && (stale(N(c.sku), 1) || !v2(minOf.get(N(c.sku))))) want.push({ sku: c.sku, brand: c.brand, raw: c.raw, p: (v2(minOf.get(N(c.sku))) ? 1e9 : 2e9) + (c.now && c.cost && profitOf(c.now, c.cost) <= set.min ? 5e8 : 0) + c.wish * 10 + c.view });   // raw は自分の色を土台（webhook）から読むため（ownColors。候補由来の want には無いのでタイトルに落ちる）
+  for (const c of cur) if (!c.state && (stale(N(c.sku), 1) || !v2(minOf.get(N(c.sku))))) want.push({ sku: c.sku, brand: c.brand, raw: c.raw, baseStale: staleBase(c), p: (v2(minOf.get(N(c.sku))) ? 1e9 : 2e9) + (c.now && c.cost && profitOf(c.now, c.cost) <= set.min ? 5e8 : 0) + c.wish * 10 + c.view });   // raw は自分の色を土台（webhook）から読むため（ownColors。候補由来の want には無いのでタイトルに落ちる）。baseStale は土台より後の画面操作がある印（ある時は土台の色を使わない）
   for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
   let catWait = 0;   // カタログの候補も下の上位だけの確かめに入れ、先に見る
   // 候補の枠（2026-12-21に変更）：以前は「足りない数÷合格率」だけを点数の高い順に見ていた（12/17）。出品中の1日1周が先に枠を取り、残りの枠は候補を需要の点の高い順に全部見る。1回で終わらなければ次の回へつなぐ（chainMore）。利益が出ないと分かった物は、仕入れ値が下がって利益が出る形になった時だけ見直す
@@ -250,7 +253,7 @@ async function main() {
         const rc = await recheckForm1({ sku: w.sku, pace: () => sleep(2500),
           check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
           parse: async (b, f) => {
-            const oc = ownColors({ baseRaw: w.raw, sku: w.sku, name: w.name }).colors;   // 自分の色は土台（webhook の options の色）を正とし、無い時だけタイトル（2026-12-21）
+            const oc = ownColors({ baseRaw: w.raw, baseStale: w.baseStale, sku: w.sku, name: w.name }).colors;   // 自分の色は土台（webhook の options の色）を正とし、無い時だけタイトル（2026-12-21）。土台より後の画面操作がある物は土台を使わない
             const r1 = buymaSearch(b, f, w.brand, oc);
             if (r1) return r1;
             // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）
@@ -334,7 +337,7 @@ async function main() {
       const rc = await recheckForm1({ sku: c.sku, pace: () => sleep(2500),
         check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
         parse: async (b2, f) => {
-          const oc = ownColors({ baseRaw: c.raw, sku: c.sku, name: c.name }).colors;   // 自分の色は土台（webhook の options の色）を正とし、無い時だけタイトル（2026-12-21）
+          const oc = ownColors({ baseRaw: c.raw, baseStale: staleBase(c), sku: c.sku, name: c.name }).colors;   // 自分の色は土台（webhook の options の色）を正とし、無い時だけタイトル（2026-12-21）。土台より後の画面操作がある物は土台を使わない
           const r1 = buymaSearch(b2, f, c.brand, oc);
           if (r1) return r1;
           // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）

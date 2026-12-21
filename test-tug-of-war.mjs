@@ -29,6 +29,14 @@ const row = (id, state, upd, ref = 'REF1') => ['2026-12-16T00:00:00.000Z', '', '
   check('reconcile：従来の動き（最新の知らせが停止なら cur から減る）', rec.cur.length === 0 && rec.del === 1);
   check('reconcile：live は停止の物も返す', rec.live.get('111').state === 'buyer_suspended');
 }
+{
+  // 土台の更新時刻（baseAt）：色の判定で「土台より後の画面操作があるか」を見るために、土台に採用したレコードの updated_at を cur に残す（2026-12-21）
+  const rec = reconcile([], [row('143081738', 'public', PUB1), row('143081738', 'public', PUB2)]);
+  const c = rec.cur.find(x => String(x.id) === '143081738');
+  check('reconcile：baseAt は土台に採用した最新の知らせの更新時刻', c && c.baseAt === T(PUB2) && c.raw.includes(PUB2));
+  const rec2 = reconcile([{ id: '222', ref: 'R', sku: 'S', now: 100 }], [row('222', 'public', PUB1, 'R')]);
+  check('reconcile：既存の出品にも baseAt が付く', rec2.cur[0].baseAt === T(PUB1));
+}
 
 // --- stopGate ---
 const C = id => ({ id, ref: 'REF-' + id });

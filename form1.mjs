@@ -372,10 +372,14 @@ export function baseColors(raw) {
 //   1. baseRaw: webhook の土台（baseColors）。取得は増えない。
 //   2. fieldHtml: 自出品ページの色の欄（colorSizes）。
 //   3. タイトル（品番＋商品名）。
+// ただし baseStale（土台より後の画面操作がある）の時は土台を使わず、
+// 色の欄→タイトルの順に倒す（2026-12-21 20:02 Claude決定。画面で色を
+// 直した出品は土台が古いため。値段で「土台より新しい画面操作がある物は
+// 土台を使わない」のと同じ考え方）。
 // 戻り値 { colors, source }: source は 'base'（土台）か 'field'（色の欄）か
 // 'title'（タイトル）。
-export function ownColors({ baseRaw = null, fieldHtml = null, sku = '', name = '' } = {}) {
-  if (baseRaw) {
+export function ownColors({ baseRaw = null, baseStale = false, fieldHtml = null, sku = '', name = '' } = {}) {
+  if (baseRaw && !baseStale) {
     const bc = baseColors(baseRaw);
     if (bc && bc.length) return { colors: bc, source: 'base' };
   }
@@ -392,8 +396,10 @@ export function ownColors({ baseRaw = null, fieldHtml = null, sku = '', name = '
 // 当日停止に乗せる（タイトルの色で誤魔化して先へ進まない）。
 // 取得失敗・欄なし・欄に色の語なしの時はタイトルに落とす（stop は 0）。
 // baseRaw（土台）に色があれば、取得せずにそれを正とする（取得は増やさない）。
-export async function ownColorsWithFetch({ baseRaw = null, sku = '', name = '', itemUrl = '', fetchPage, pace } = {}) {
-  if (baseRaw) {
+// baseStale（土台より後の画面操作がある）の時は土台を正とせず、色の欄→
+// タイトルの順に倒す（ownColors と同じ）。
+export async function ownColorsWithFetch({ baseRaw = null, baseStale = false, sku = '', name = '', itemUrl = '', fetchPage, pace } = {}) {
+  if (baseRaw && !baseStale) {
     const bc = baseColors(baseRaw);
     if (bc && bc.length) return { colors: bc, source: 'base', stop: 0 };
   }

@@ -4,7 +4,7 @@
 // hibi の毎日の数字では、画面分はプログラム送信に混ぜず dayRow で別枠（画面 停止・画面 再開・画面 値段の変更）と
 // 合計（合計 停止・合計 値段の変更）を出し、画面分が無い日は後ろの列が空で従来と同値になることを確かめる。
 import { sentKind, sentRows, mergeLogs, day, dayRow, DH, screenRows, SCREENKIND } from './hibi.mjs';
-import { sentRow, screenOpRow } from './ichihon-logic.mjs';
+import { sentRow, screenOpRow, screenOpLatest, baseStaleByScreenOp, jstMs } from './ichihon-logic.mjs';
 
 let ok = true;
 const check = (label, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + label); ok = ok && cond; };
@@ -68,6 +68,20 @@ for (const [at, id, kind] of timed) { lastSend.set(id, kind); if (kind === '停�
 check('ichihon 関門入力: 画面再開が最後の送信として残る（取り合い解消）', lastSend.get('143081738') === '再開' && resumeOp.at > stopSent.at);
 const stopOp = screenOpRow(TAB[2]);
 check('ichihon 関門入力: 画面停止は停止として扱われる', stopOp.kind === '停止' && stopOp.id === '142924355');
+
+// --- 土台より後の画面操作の判定（2026-12-21。色の判定で土台を使わないための部品） ---
+{
+  const mixed = [...ops, stopSent];   // 画面操作分（screenOpRow）と送信記録分（sentRow）が混ざった readSent の戻りの形
+  const latest = screenOpLatest(mixed);
+  check('screenOpLatest: 画面操作分だけが入る（送信記録分は混ざらない）', latest.size === 23 && latest.get('143081738') === resumeOp.at);
+  check('screenOpLatest: 同じ商品は一番新しい画面操作の時刻', screenOpLatest([screenOpRow(['999', '画面停止', '2026-12-19 01:00', '', '', '']), screenOpRow(['999', '画面値段', '2026-12-19 03:00', '', '', ''])]).get('999') === jstMs('2026-12-19 03:00'));
+  check('screenOpLatest: 空・null でも壊れない', screenOpLatest([]).size === 0 && screenOpLatest(null).size === 0);
+  const baseAt = jstMs('2026-12-19 02:00');
+  check('baseStaleByScreenOp: 画面操作が土台より後なら true', baseStaleByScreenOp(baseAt, jstMs('2026-12-19 03:00')) === true);
+  check('baseStaleByScreenOp: 画面操作が土台より前なら false', baseStaleByScreenOp(baseAt, jstMs('2026-12-19 01:00')) === false);
+  check('baseStaleByScreenOp: 同じ時刻は「後」ではない', baseStaleByScreenOp(baseAt, baseAt) === false);
+  check('baseStaleByScreenOp: 時刻が取れていない時は false（土台を従来どおり使う）', baseStaleByScreenOp(0, jstMs('2026-12-19 03:00')) === false && baseStaleByScreenOp(baseAt, 0) === false && baseStaleByScreenOp(undefined, undefined) === false);
+}
 
 // --- 既存の読み取りの回帰 ---
 const lookup = new Map([['italist-ABC', '新規出品']]);

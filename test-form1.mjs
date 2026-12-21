@@ -533,6 +533,19 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   const owb = await ownColorsWithFetch({ baseRaw: baseJson, sku: 'ABC123', name: 'バッグ ブラウン', itemUrl: 'https://www.buyma.com/item/1/',
     fetchPage: async () => { fetchCnt++; return { st: 200, body: '' }; } });
   check('土台の色（取得）: 土台があれば取得せず土台が正', owb.source === 'base' && JSON.stringify(owb.colors) === '["WHITE"]' && fetchCnt === 0 && owb.stop === 0);
+  // 土台より後の画面操作がある（baseStale）時は土台を使わずタイトルに倒す（2026-12-21 20:02 Claude決定）
+  const obs1 = ownColors({ baseRaw: baseJson, baseStale: true, sku: 'BW61PS165R 100', name: 'シャツ ブラウン' });
+  check('土台の色: 画面操作が土台より後なら土台を使わずタイトル', obs1.source === 'title' && JSON.stringify(obs1.colors) === '["BROWN"]');
+  const obs2 = ownColors({ baseRaw: baseJson, baseStale: false, sku: 'BW61PS165R 100', name: 'シャツ ブラウン' });
+  check('土台の色: 画面操作が土台より後でなければ従来どおり土台が正', obs2.source === 'base' && JSON.stringify(obs2.colors) === '["WHITE"]');
+  // baseStale でも色の欄があれば色の欄が正（土台だけを飛ばす）
+  const obs3 = ownColors({ baseRaw: baseJson, baseStale: true, fieldHtml: fieldBlack, sku: 'ABC123', name: 'バッグ ブラウン' });
+  check('土台の色: 画面操作が土台より後でも色の欄があれば色の欄が正', obs3.source === 'field' && JSON.stringify(obs3.colors) === '["BLACK"]');
+  // 取得する形でも baseStale なら土台を正としない（取得して色の欄を見る）
+  let fetchCnt2 = 0;
+  const ows = await ownColorsWithFetch({ baseRaw: baseJson, baseStale: true, sku: 'ABC123', name: 'バッグ', itemUrl: 'https://www.buyma.com/item/1/',
+    fetchPage: async () => { fetchCnt2++; return { st: 200, body: fieldBlack }; } });
+  check('土台の色（取得）: 画面操作が土台より後なら土台を使わず色の欄', ows.source === 'field' && JSON.stringify(ows.colors) === '["BLACK"]' && fetchCnt2 === 1 && ows.stop === 0);
 }
 
 console.log(ng ? `\n失敗 ${ng} 件` : '\n全部合格');

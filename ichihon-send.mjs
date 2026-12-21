@@ -38,8 +38,8 @@ export function reconcile(cur, rows) {
     const c = byId.get(id); if (r[5] === 'in_review') continue;
     if (r[5] !== 'public') { if (c) { byId.delete(id); del++; } continue; }
     const g = re => (String(r[6] || '').match(re) || [])[1] || '', price = Number(g(/"price":(\d+)/)) || null;
-    if (c) { if (price && price !== c.now) { c.now = price; upd++; } if (r[3]) c.ref = r[3]; c.raw = r[6]; }
-    else { byId.set(id, { id, ref: r[3] || '', sku: g(/"style_numbers":\[\{"number":"([^"]+)"/), brand: '', name: g(/"name":"([^"]*)"/), shop: g(/"buying_shop_name":"([^"]*)"/), url: g(/"shop_urls":\[\{[^}]*"url":"([^"]+)"/), now: price, old: null, view: 0, wish: 0, cart: null, raw: r[6] }); add++; }
+    if (c) { if (price && price !== c.now) { c.now = price; upd++; } if (r[3]) c.ref = r[3]; c.raw = r[6]; c.baseAt = updAt(r); }   // baseAt は土台（このレコード）の更新時刻。土台より後の画面操作がある出品は土台が古いので、色の判定で土台を使わない（2026-12-21）
+    else { byId.set(id, { id, ref: r[3] || '', sku: g(/"style_numbers":\[\{"number":"([^"]+)"/), brand: '', name: g(/"name":"([^"]*)"/), shop: g(/"buying_shop_name":"([^"]*)"/), url: g(/"shop_urls":\[\{[^}]*"url":"([^"]+)"/), now: price, old: null, view: 0, wish: 0, cart: null, raw: r[6], baseAt: updAt(r) }); add++; }
   }
   const live = new Map(); for (const [id, r] of last) live.set(id, { state: r[5], at: updAt(r) });   // 商品ごとに「いちばん新しい知らせ」の状態と時刻。停止の関門（stopGate）が「停止を送った後に公開へ戻ったか」を見るために使う（2026-12-19）
   return { cur: [...byId.values()], bad, add, del, upd, live };
