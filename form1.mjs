@@ -75,8 +75,9 @@ export function form1Of(sku) {
 }
 
 // 色の語（英語・日本語・イタリア語・フランス語など）。同じ色の別の書き方は代表形に寄せる
-// （色の対応表。2026-12-21 Claude決定）。部分一致で拾う
-// （品番やタイトルは語が連結していることが多いため）。
+// （色の対応表。2026-12-21 Claude決定）。基本は部分一致で拾う
+// （品番やタイトルは語が連結していることが多いため）が、英字の短い語と漢字1字の色には
+// 誤読を防ぐ条件が付く（BOUNDARY_WORDS／KANJI1_COLORS の所を参照）。
 // 入れなかった書き方: BLU（BLUSH等に当たる）・VERT（CONVERT等に当たる）・ROT（PROTEIN等に当たる）・
 // OR（短すぎて無関係の語に当たる）は、誤って別の色と数える危険が大きいため対応表に入れていない。
 const COLOR_CANON = [
@@ -116,9 +117,50 @@ const MODIFIERS = [
   ['OFF', ['オフ', 'OFF']],
 ];
 
+// 英字の短い色の語は、単語の途中では拾わない（2026-12-21 Claudeの実物検証で見つけた穴）。
+// FEATURED／LAYERED の中の RED、OROLOGIO（時計）の中の ORO のような誤読を防ぐため、
+// 前後が英字でない時だけ拾う。ただし前後に別の色の語が連結している場合（REDBLACK のような
+// 色同士の連結）は、色の語同士の境目を区切りとして拾う。
+const BOUNDARY_WORDS = new Set(['RED', 'ORO', 'ROSA', 'ROSE', 'GRIS', 'ROJO', 'BLAU', 'GOLD']);
+const ALPHA_WORDS = [...new Set(COLOR_CANON.flatMap(([, ws]) => ws.filter(w => /^[A-Z]+$/.test(w))))]
+  .sort((a, b) => b.length - a.length);
+function boundaryHit(hay, w) {
+  let i = 0;
+  for (;;) {
+    const j = hay.indexOf(w, i); if (j < 0) return false;
+    const before = j === 0 ? '' : hay[j - 1];
+    const after = j + w.length >= hay.length ? '' : hay[j + w.length];
+    const leftOk = !/[A-Z]/.test(before)
+      || ALPHA_WORDS.some(cw => cw.length <= j && hay.slice(j - cw.length, j) === cw);
+    const rightOk = !/[A-Z]/.test(after)
+      || ALPHA_WORDS.some(cw => hay.startsWith(cw, j + w.length));
+    if (leftOk && rightOk) return true;
+    i = j + 1;
+  }
+}
+
+// 漢字1字の色（金・銀・茶・青・赤・白・黒）は、「色」「系」が続く時か、前後とも
+// 日本語の文字でない（区切り・英数字・文字列の端）時だけ拾う。
+// 「お茶」の茶や「金具」の金の誤読を防ぐため（2026-12-21 Claudeの実物検証）。
+const KANJI1_COLORS = new Set(['金', '銀', '茶', '青', '赤', '白', '黒']);
+const isJpCh = ch => /[぀-ゟ゠-ヿ一-鿿]/.test(ch);
+function kanjiHit(hay, c) {
+  let i = 0;
+  for (;;) {
+    const j = hay.indexOf(c, i); if (j < 0) return false;
+    const next = j + 1 < hay.length ? hay[j + 1] : '';
+    if (next === '色' || next === '系') return true;
+    const prev = j === 0 ? '' : hay[j - 1];
+    if ((prev === '' || !isJpCh(prev)) && (next === '' || !isJpCh(next))) return true;
+    i = j + 1;
+  }
+}
+
 // テキスト（品番・商品名・競合のタイトル）から色の語を拾い、代表形の配列で返す
 export function colorWordsOf(text) {
-  const s = String(text || ''), up = s.toUpperCase();
+  // 「金具」「銀具」の金・銀は色に数えない（金属の留め具の話で、色ではない）。
+  // 長さを変えずに伏せ字にして、後段の全ての照合（修飾語の段を含む）から外す
+  const s = String(text || '').replace(/金具/g, '').replace(/銀具/g, ''), up = s.toUpperCase();
   const aS = s.split(''), aU = up.split(''), spans = [], qualified = [];
   const findAll = (hay, pat) => { const out = []; let i = 0; for (;;) { const j = hay.indexOf(pat, i); if (j < 0) return out; out.push([j, pat.length]); i = j + 1; } };
   for (const [mod, mwords] of MODIFIERS)
@@ -131,8 +173,13 @@ export function colorWordsOf(text) {
           }
   for (const [j, len] of spans) for (let k = j; k < j + len && k < aS.length; k++) { aS[k] = '\u0001'; aU[k] = '\u0001'; }
   const mS = aS.join(''), mU = aU.join(''), found = [];
+  const wordFound = w => {
+    if (BOUNDARY_WORDS.has(w)) return boundaryHit(mU, w);       // 英字の短い語は単語境界でのみ
+    if (w.length === 1 && KANJI1_COLORS.has(w)) return kanjiHit(mS, w);  // 漢字1字の色は条件つき
+    return mU.includes(w) || mS.includes(w);
+  };
   for (const [canon, words] of COLOR_CANON)
-    if (words.some(w => mU.includes(w) || mS.includes(w))) found.push(canon);
+    if (words.some(wordFound)) found.push(canon);
   return [...found, ...new Set(qualified)];
 }
 

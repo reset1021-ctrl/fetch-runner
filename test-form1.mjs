@@ -253,5 +253,31 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   check('他店あり: 形①が作れない → unmakable（元の結果を残す側）', rc2.kind === 'unmakable');
 }
 
+// --- 色の拾い方の穴（2026-12-21 Claudeが本線 c33e390 を実物で試して発見） ---
+{
+  // 「金具」「銀具」の金・銀は色に数えない
+  check('色の穴: バッグ 金具 → 色なし', colorWordsOf('バッグ 金具').length === 0);
+  check('色の穴: バッグ 銀具 → 色なし', colorWordsOf('バッグ 銀具').length === 0);
+  check('色の穴: ブラック バッグ 金具 → BLACKだけ', JSON.stringify(colorWordsOf('ブラック バッグ 金具')) === '["BLACK"]');
+  // 例の文字列そのもの：GOLD は「ゴールド」という色の語自体から出る（金具の金からではない）
+  check('色の穴: ブラック バッグ ゴールド金具 → BLACKとGOLD（GOLDはゴールドから）',
+    JSON.stringify(colorWordsOf('ブラック バッグ ゴールド金具')) === '["BLACK","GOLD"]');
+  // 英字の短い語は単語の途中では拾わない
+  check('色の穴: FEATURED → 色なし（REDを誤読しない）', colorWordsOf('FEATURED').length === 0);
+  check('色の穴: LAYERED → 色なし（REDを誤読しない）', colorWordsOf('LAYERED').length === 0);
+  check('色の穴: OROLOGIO → 色なし（OROを誤読しない）', colorWordsOf('OROLOGIO').length === 0);
+  check('色の穴: GOLDEN → 色なし', colorWordsOf('GOLDEN').length === 0);
+  // 単語境界なら拾う（対応表の従来ケース＋色同士の連結）
+  check('色の穴: バッグ ORO → GOLD', JSON.stringify(colorWordsOf('バッグ ORO')) === '["GOLD"]');
+  check('色の穴: バッグ RED → RED', JSON.stringify(colorWordsOf('バッグ RED')) === '["RED"]');
+  check('色の穴: REDBLACK は色同士の連結として RED も拾う', JSON.stringify(colorWordsOf('LD1002081003REDBLACK')) === '["BLACK","RED"]');
+  // 漢字1字の色：続く「色」「系」か、前後が区切りの時だけ拾う
+  check('色の穴: お茶 マグ → 色なし（茶を誤読しない）', colorWordsOf('お茶 マグ').length === 0);
+  check('色の穴: シャツ 黒色 → BLACK（色が続く）', JSON.stringify(colorWordsOf('シャツ 黒色')) === '["BLACK"]');
+  check('色の穴: シャツ 黒 → BLACK（前後が区切り）', JSON.stringify(colorWordsOf('シャツ 黒')) === '["BLACK"]');
+  check('色の穴: バッグ 茶系 → BROWN（系が続く）', JSON.stringify(colorWordsOf('バッグ 茶系')) === '["BROWN"]');
+  check('色の穴: バッグ 赤 → RED（前後が区切り）', JSON.stringify(colorWordsOf('バッグ 赤')) === '["RED"]');
+}
+
 console.log(ng ? `\n失敗 ${ng} 件` : '\n全部合格');
 process.exit(ng ? 1 : 0);
