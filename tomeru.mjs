@@ -10,18 +10,21 @@ const g = (x, re) => (String(x || '').match(re) || [])[1] || '', count = a => JS
 if (LIST) {
   // 一覧方式（2026-12-22 Claude決定）：商品IDの一覧ファイルで対象を決める。従来方式（送信記録の時刻範囲で選ぶ形）は下にそのまま残してある
   // 安全装置は従来と同じ考え方：件数が EXPECT と合わなければ何も送らない／店が SHOP の範囲に全部入っていなければ何も送らない。SHOP はカンマ区切りで複数を許し、一覧の店が全部その中にある時だけ送る
-  const lines = fs.readFileSync(LIST, 'utf8').split(/[\s,]+/).map(s => s.trim()).filter(Boolean), ids = [...new Set(lines)];
-  if (lines.length !== ids.length) console.log(`一覧に重なりが ${lines.length - ids.length}件ある（重なりを除いた ${ids.length}件で進める）`);
+  // 一覧ファイルは「1行に商品IDだけ」か「商品ID,店,品番」のどちらでも読む。店の照合はファイルの店列では行わず、必ず webhook の実物で見る（ファイルの品番は、実物の style_numbers が空の物の補いにだけ使う）
+  const rows = fs.readFileSync(LIST, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(s => s.split(',').map(x => x.trim())), ids = [...new Set(rows.map(r => r[0]).filter(Boolean))], fileSku = new Map(rows.filter(r => r[0] && r[2]).map(r => [r[0], r[2]]));
+  if (rows.length !== ids.length) console.log(`一覧に重なりが ${rows.length - ids.length}件ある（重なりを除いた ${ids.length}件で進める）`);
   const want = new Set(ids), lastL = new Map();
   for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`); for (const r of x) { if (isOrder(r)) continue; const pid = String(r[4] || '').replace(/\.0$/, ''); if (!want.has(pid)) continue; const o = lastL.get(pid) || {}; if (o.at > updAt(r)) continue; lastL.set(pid, { at: updAt(r), ref: r[3] || o.ref || '', st: r[5] || (/"errors"/.test(r[6] || '') ? '出せなかった' : o.st || ''), raw: /"variants"/.test(r[6] || '') ? r[6] : o.raw }); } if (x.length < 3900) break; }
-  const T = ids.map(id => { const o = lastL.get(id) || {}; let sku = ''; try { sku = (JSON.parse(o.raw || '{}').style_numbers || []).map(s => s.number).join(' '); } catch { } return { id, ref: o.ref || '', sku, st: o.st || '記録なし', raw: o.raw }; });
-  for (const t of T) t.shop = g(t.raw, /"buying_shop_name":"([^"]*)"/) || '不明';
-  console.log(`対象 ${T.length}件・店 ${count(T.map(t => t.shop))}・今の状態 ${count(T.map(t => t.st))}`);
+  // 店名は buying_shop_name を正とするが、null の出品（2026-12-22 plan で17件実測）では shop_urls の label で見る。同じ店の別表記（G&B と G_and_B）は照合の時に寄せる
+  const normShop = s => { const x = String(s || '').trim().toLowerCase(); return x === 'g&b' ? 'g_and_b' : x; };
+  const T = ids.map(id => { const o = lastL.get(id) || {}; let sku = ''; try { sku = (JSON.parse(o.raw || '{}').style_numbers || []).map(s => s.number).join(' '); } catch { } if (!sku) sku = fileSku.get(id) || ''; return { id, ref: o.ref || '', sku, st: o.st || '記録なし', raw: o.raw }; });
+  for (const t of T) t.shop = g(t.raw, /"buying_shop_name":"([^"]*)"/) || g(t.raw, /"shop_urls":\[\{"label":"([^"]*)"/) || '不明';
+  console.log(`対象 ${T.length}件・店 ${count(T.map(t => normShop(t.shop)))}・今の状態 ${count(T.map(t => t.st))}`);
   for (const t of T) console.log(`一覧 ${t.id} 店=${t.shop} 状態=${t.st} 品番=${t.sku || ''} 管理番号=${t.ref || ''}`);
   const noRaw = T.filter(t => !t.raw); if (noRaw.length) console.log(`中身の記録が無い ${noRaw.length}件：${noRaw.map(t => t.id).join(',')}`);
   if (T.length !== Number(EXPECT)) { console.log(`件数が ${EXPECT}件と合わないので何もしない`); process.exit(1); }
-  const shops = String(SHOP || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  const wrong = T.filter(t => !shops.includes(t.shop.toLowerCase())); if (wrong.length) { console.log(`店が指定の範囲（${SHOP}）に無い物が ${wrong.length}件あるので何もしない：${wrong.map(t => t.id + '(' + t.shop + ')').join(',')}`); process.exit(1); }
+  const shops = String(SHOP || '').split(',').map(s => normShop(s)).filter(Boolean);
+  const wrong = T.filter(t => !shops.includes(normShop(t.shop))); if (wrong.length) { console.log(`店が指定の範囲（${SHOP}）に無い物が ${wrong.length}件あるので何もしない：${wrong.map(t => t.id + '(' + t.shop + ')').join(',')}`); process.exit(1); }
   if (MODE === 'yes') {
     // 送る前に仕入れ先の在庫を取り直す（2026-12-22 Claude決定）：「買える」と確かめられた物だけ一覧から外し、外した数を出す。取り直せなかった物は外さず「未確認」として数える（外すのは確かめられた物だけ）
     const alive = async t => { const url = g(t.raw, /"shop_urls":\[\{[^}]*"url":"([^"]+)"/); if (!url) return '未確認'; try { if (url.includes('/products/')) { const r = await fetch(url.replace(/\/$/, '') + '.js', { headers: { 'Accept-Language': 'en' }, signal: AbortSignal.timeout(30000) }); if (r.status === 404) return '買えない'; if (!r.ok) return '未確認'; const j = await r.json().catch(() => null); if (!j || !Array.isArray(j.variants)) return '未確認'; return j.variants.some(v => v.available) ? '買える' : '買えない'; } const r = await fetch(url, { headers: { 'Accept-Language': 'en' }, signal: AbortSignal.timeout(30000) }); if (r.status === 404) return '買えない'; if (!r.ok) return '未確認'; const txt = (await r.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' '); return /売り切れ|sold[ -]?out|esaurito|out of stock/i.test(txt) ? '買えない' : '買える'; } catch { return '未確認'; } };
