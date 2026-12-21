@@ -181,3 +181,7 @@ export function sentRow(r, matSku, shops) {
   const ref = String((r || [])[0] || ''), kind = sentKind(ref), res = String((r || [])[3] || '').trim();
   return { kind, ref, id: String((r || [])[1] || ''), at: jstMs((r || [])[2]), ok: /^(accepted|受付)/.test(res), tried: !/^未送信/.test(res), uid: (res.match(/accepted\s+(\S+)/) || [])[1] || '', price: num((r || [])[4]), sku: kind === '新規' ? (matSku || sentSku(ref, shops)) : '' };
 }
+// 候補の需要の点（2026-12-21）：まだ確かめていない候補をどの順に確かめるか。売れ筋に当たった物＞カタログ一致＞そのブランドの今の出品の反応（閲覧＋ほしいもの×10・上限10万）。点が高い順に見る
+export const candScore = (hotHit, catHit, brandLikes) => (hotHit ? 1e6 : 0) + (catHit ? 5e5 : 0) + Math.min(1e5, brandLikes || 0);
+// 次の回へつなぐか（2026-12-21）：確認の残り（leftWant＝この回に並べて見きれなかった分）があれば、時間切れ・正常終了の回はつなぐ。BUYMAに止められた回（403・429）と送る枠の都合で止めた回、接続の失敗が続いた回はつながない（同じ失敗を繰り返さない）。以前は数え直し待ち（waitCur・waitCand）と送信の残り（rest）しか見ておらず、数え直しが終わった後は「残り0」と判断して止まり、定時の拾い直しだけになっていた（2026-12-21未明〜朝の止まりの原因）
+export const chainMore = ({ live, halt, waitCand = 0, waitCur = 0, rest = 0, stopWhy = '', leftWant = 0 }) => !['test', 'probe'].includes(live) && !halt && (waitCand + waitCur > 0 || rest > 20 || (leftWant > 0 && (stopWhy === '' || stopWhy === 'この回の時間切れ'))) && !/BUYMAが/.test(stopWhy || '');

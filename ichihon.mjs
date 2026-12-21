@@ -9,7 +9,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, V2 } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, IMAGE_OK_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -206,16 +206,14 @@ async function main() {
   for (const c of cur) if (!c.state && (stale(N(c.sku), 1) || !v2(minOf.get(N(c.sku))))) want.push({ sku: c.sku, brand: c.brand, p: (v2(minOf.get(N(c.sku))) ? 1e9 : 2e9) + (c.now && c.cost && profitOf(c.now, c.cost) <= set.min ? 5e8 : 0) + c.wish * 10 + c.view });
   for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
   let catWait = 0;   // カタログの候補も下の上位だけの確かめに入れ、先に見る
-  // 候補は全部は確かめない。足りない数÷合格率だけ、点数の高い順に見る（12/17 陽貴さん）。1日に見た数は「最安」の表から数える。利益が出ないと分かった物は、仕入れ値が下がって利益が出る形になった時だけ見直す
+  // 候補の枠（2026-12-21に変更）：以前は「足りない数÷合格率」だけを点数の高い順に見ていた（12/17）。出品中の1日1周が先に枠を取り、残りの枠は候補を需要の点の高い順に全部見る。1回で終わらなければ次の回へつなぐ（chainMore）。利益が出ないと分かった物は、仕入れ値が下がって利益が出る形になった時だけ見直す
   const seen24 = [...everMin].filter(([k, m]) => Date.now() - m.at < day && !haveK.has(k) && allBest.has(k)).length, NEED = needCheck(cap, cur.length, seen24), P2 = [];
-  for (const [k, x] of allBest) { if (haveK.has(k) || best.has(k)) continue; const m = everMin.get(k), hp = (hot.has(k) ? 1e6 : 0) + (catKey.has(k) ? 5e5 : 0) + Math.min(1e5, likes[N(x.brand).slice(0, 6)] || 0); if (!m) P2.push({ sku: x.sku, brand: x.brand, p: -1e7 + hp }); else if (Date.now() - m.at >= day && !judge(x.cost, m, set, 1.2).no) P2.push({ sku: x.sku, brand: x.brand, p: -5e6 + hp }); }
-  P2.sort((a, b) => b.p - a.p); want.push(...P2.slice(0, NEED)); say(`候補の確かめ：5,000件まで ${Math.max(0, cap - cur.length)}件・今日見た ${seen24}件・この後見る ${Math.min(NEED, P2.length)}件（残りの候補 ${P2.length}件は見ない）`);
+  for (const [k, x] of allBest) { if (haveK.has(k) || best.has(k)) continue; const m = everMin.get(k), hp = candScore(hot.has(k), catKey.has(k), likes[N(x.brand).slice(0, 6)] || 0); if (!m) P2.push({ sku: x.sku, brand: x.brand, p: hp, g: 0 }); else if (Date.now() - m.at >= day && !judge(x.cost, m, set, 1.2).no) P2.push({ sku: x.sku, brand: x.brand, p: hp, g: 1 }); }
+  P2.sort((a, b) => b.p - a.p || b.g - a.g); want.push(...P2); say(`候補の確かめ：対象 ${P2.length}件を需要の高い順に全部見る（今日すでに見た候補 ${seen24}件・従来の不足分計算では ${NEED}件までで打ち切りだった）`);
   // 利益が出る候補のうち、色番号を省いた出品をまだ見ていない物を、今の出品の次に見直す（12/16）。1回見れば終わり
   let re = 0; for (const [k, x] of allBest) { const m = minOf.get(k) || everMin.get(k); if (haveK.has(k) || !m || v2(m) || judge(x.cost, m, set, 1.2).no) continue; re++; want.push({ sku: x.sku, brand: x.brand, p: 9e8 }); } const recount = cur.filter(c => !c.state && !v2(minOf.get(N(c.sku)))).length; say(`他店の数え直し待ち 今の出品 ${recount}件・利益が出ると見た候補 ${re}件`);
   want.sort((a, b) => b.p - a.p);
-  // 候補3件につき今の出品1件の割合で混ぜる。今の出品だけを先に見ると、その間ずっと新規が0件になるため（12/15 20:14〜21:16に3回続けて起きた）
-  // 数え直しの間は、今の出品を先に全部見る（新規は止めているので、混ぜる理由が無い）
-  if (!recount) { const A = want.filter(w => w.p < 1e9), B = want.filter(w => w.p >= 1e9); want.length = 0; for (let i = 0, j = 0; i < A.length || j < B.length;) { for (let k = 0; k < 3 && i < A.length; k++) want.push(A[i++]); if (j < B.length) want.push(B[j++]); } }
+  // 並びは優先順のまま：出品中の1日1周（p 1e9以上）→数え直し（9e8）→候補は需要の点の高い順。以前の「候補3件につき出品1件」の混ぜ方（12/15）は外した（2026-12-21）。混ぜ方が要った理由（出品中だけ先に見ると候補が0件になる）は、回のつなぎが数え直し待ちしか見ずに止まっていたためで、つなぎを直したので、出品中を先に全部見ても候補の枠は後続の回で必ず回る
   // 反応の読み直し：7日たった出品を古い順に、最安の確認8件につき1件の割合で混ぜる
   if (!recount) { const R = cur.map(c => ({ id: String(c.id), at: num((rx.get(String(c.id)) || [])[4]) || 0 })).filter(x => Date.now() - x.at > 7 * 864e5).sort((a, b) => a.at - b.at), W = want.splice(0); for (let i = 0, j = 0; i < W.length || j < R.length;) { for (let k = 0; k < 8 && i < W.length; k++) want.push(W[i++]); if (j < R.length) want.push(R[j++]); } }
   let rbuf = [], rn = 0, rng = 0;
@@ -303,6 +301,6 @@ async function main() {
     const q = s === 200 ? buymaSearch(b, c.sku, c.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 }, row = [k, c.sku, q.min, q.cnt, q.shop, Date.now(), jst(), q.near]; buf.push(row); put(row);
     const j = judge(c.cost, minOf.get(k), set, kind === '新規' || !c.pub ? multOf(c.sku) : 1.2); if (j.no) { rs.drop++; return false; } if (j.price === c.price) rs.same++; else { rs.moved++; c.price = j.price; c.profit = j.profit; } return kind === '新規' || c.price !== c.now || !!c.fix; };
   let halt = '', rest = 0; if (LIVE) { const z = await sendPlan({ fresh, P, cap: cap - wait, mode: LIVE, read, append, replaceAll, OUT, RAW, say, left, jst }); halt = z && z.halt || ''; rest = z && z.rest || 0; await flush(); say(`出す直前の見直し ${rs.seen}件（変わらず ${rs.same}・値段を直した ${rs.moved}・利益が出ないので送らない ${rs.drop}・読めず送らない ${rs.ng}）`); }
-  const more = !['test', 'probe'].includes(LIVE) && !halt && (waitCand + waitCur > 0 || rest > 20) && !/BUYMAが/.test(stopWhy); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
+  const leftWant = want.reduce((a, w) => a + (asked.has(w.id ? '#' + w.id : N(w.sku)) ? 0 : 1), 0); const more = chainMore({ live: LIVE, halt, waitCand, waitCur, rest, stopWhy, leftWant }); say(`確認の残り ${leftWant}件・次の回へつなぐ ${more}`); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);
 }
 main().then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n')).catch(e => { say('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });
