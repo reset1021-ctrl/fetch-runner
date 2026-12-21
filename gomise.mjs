@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
+import { NO_FETCH } from './no-fetch.mjs';   // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1）
 import { N, num, classify, costOf, judge, fxNext, COLOR, CAT } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, MODE } = process.env, t0 = Date.now(), left = () => 50 * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -17,7 +18,7 @@ const H = ['番号', '店', '品番', 'ブランド', 'ブランド番号', '色
 const keysOf = { THE_WEBSTER: x => { const t = (x.tags || []).find(z => /^brand_style_:/i.test(z)), b = String(x.body_html || '').replace(/<[^>]+>/g, ' ').match(/Brand Style:\s*([A-Z0-9][A-Z0-9 ._/-]{3,40}?)\s+(?:Designer|Material|Vendor|$)/i); return [t ? t.split(':').slice(1).join(':') : b ? b[1] : '']; },
   MICHELE_FRANZESE: x => { const s = String((x.variants[0] || {}).sku || ''), full = s.includes('-') ? s.slice(0, s.lastIndexOf('-')) : s, c = N(String(x.handle).split('-').pop()), f = N(full); return [full, c.length >= 2 && f.endsWith(c) && f.length - c.length >= 6 ? f.slice(0, -c.length) : '']; },
   The_Double_F: x => { const s = String((x.variants[0] || {}).sku || ''), b = s.split('/')[0], c = (s.match(/_[A-Z0-9]+-([A-Z0-9]+)_/i) || [])[1] || ''; return [c ? b + c : '', b]; } };
-async function get(u) { for (let i = 0; i < 3; i++) { try { const r = await fetch(u, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja,en;q=0.8' }, signal: AbortSignal.timeout(40000) }); if (r.status !== 200) return { st: r.status, t: '' }; return { st: 200, t: await r.text() }; } catch { await sleep(5000); } } return { st: 0, t: '' }; }
+async function get(u) { if (NO_FETCH) return { st: 'nofetch', t: '' }; for (let i = 0; i < 3; i++) { try { const r = await fetch(u, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja,en;q=0.8' }, signal: AbortSignal.timeout(40000) }); if (r.status !== 200) return { st: r.status, t: '' }; return { st: 200, t: await r.text() }; } catch { await sleep(5000); } } return { st: 0, t: '' }; }
 async function conf() {
   const shops = {}, fx = {}, rates = {}, banned = ['CONVERSE'];
   for (const [k, v] of await read(MASTER, "'設定'!A2:B")) { let m; if ((m = String(k || '').match(/^仕入れ先\s+(.+)$/))) { try { shops[m[1].trim()] = JSON.parse(v); } catch { } } else if ((m = String(k || '').match(/^為替\s+(.+)$/))) { if (num(v) !== null) fx[m[1].trim()] = num(v); } else if (k === '関税率（カテゴリ別）') for (const x of String(v).matchAll(/"r":\s*([\d.]+),\s*"k":\s*"([^"]+)"/g)) rates[x[2]] = Math.max(rates[x[2]] || 0, +x[1]); else if (k === '禁止ブランド') for (const b of String(v || '').split(/[、,\n]/)) if (b.trim()) banned.push(b.trim().toUpperCase()); }
@@ -25,6 +26,7 @@ async function conf() {
   return { shops, fx, rates, banned };
 }
 async function yomu() {
+  if (NO_FETCH) return say('試し（取得なし）：店の商品リストは取りに行かない（PRESENCE_NO_FETCH=1）');
   const { shops, fx, rates, banned } = await conf(), brandId = new Map((await read(OUT, "'ブランド'!A2:B")).map(r => [r[0], Number(r[1])]));
   say('設定にある5店の名前：' + (Object.keys(shops).filter(k => RE5.test(k)).join('・') || 'なし') + '／設定の全店 ' + Object.keys(shops).length);
   { const o = {}; for (const r of await read(MASTER, "'正本'!C2:H")) { const s = RE5.test(r[4] || '') ? String(r[4]) : RE5.test(r[5] || '') ? (String(r[5]).match(/https?:\/\/([^/]+)/) || [])[1] : ''; if (s) { o[s] = o[s] || [0, 0]; o[s][0]++; if (N(r[0])) o[s][1]++; } } say('前の出品の控えにある5店の品［件数, 品番あり］ ' + JSON.stringify(o)); }
@@ -47,6 +49,7 @@ async function yomu() {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, col = new Map(COLOR.map(z => [z[2], z[1]])); fs.writeFileSync('gomise.csv', '\ufeff' + ['店,ブランド,品番,照らす品番,色,色番号,価格,通貨,ブランド番号,種類,商品名,URL', ...rows.map(r => [r[1], r[3], r[2], r[13], col.get(r[5]) || '', r[5] || '', r[8], r[9], r[4] || '', r[6], r[11], r[12]].map(q).join(','))].join('\n')); say(`書いた ${rows.length}行`);
 }
 async function nedan() {
+  if (NO_FETCH) return say('試し（取得なし）：他店の値段は取りに行かない（PRESENCE_NO_FETCH=1）');
   const rows = new Map((await read(OUT, "'5店の品'!A2:N")).map(r => [String(r[0]), r])), hit = fs.readFileSync('gomise-hit.txt', 'utf8').trim().split('\n').map(l => l.split('\t')).filter(h => rows.has(h[0])), HM = ['番号', '店', '品番', 'ブランド', '色まで合う', 'カタログ番号', '他店の数', '他店最安', '値段', '原価', '利益', '判定', 'URL', '時刻'];
   const { shops, fx, rates } = await conf(), done = new Set((await read(OUT, "'5店の照合'!A2:A").catch(() => [])).map(r => String(r[0]))), set = { min: 1000, maxRate: 0.4 }; let buf = [], n = 0, why = '回り切った';
   for (const [i, color, cid] of hit) { if (done.has(i)) continue; const r = rows.get(i); if (String(r[1]).startsWith('控え')) continue; if (left() < 2 * 60000) { why = '時間切れ（もう一度動かすと続きから）'; break; }

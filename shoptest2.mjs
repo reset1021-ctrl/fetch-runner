@@ -12,6 +12,8 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const GAP = 1500;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function get(url) {
+  // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・no-fetch.mjs と同じ決まり）
+  if (process.env.PRESENCE_NO_FETCH === '1') return { st: 'nofetch', body: '' };
   try {
     const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja,en;q=0.8' }, redirect: 'follow', signal: AbortSignal.timeout(25000) });
     let body = '';

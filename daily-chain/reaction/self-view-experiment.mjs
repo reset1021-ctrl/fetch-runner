@@ -25,6 +25,9 @@ const jst = (t = Date.now()) => new Date(t + 9 * 36e5).toISOString().slice(0, 19
 
 async function readOnce(id) {
   const at = Date.now();
+  // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・fetch-runner/no-fetch.mjs と同じ決まり）。
+  // 取得なしは status 'nofetch' として記録に残す
+  if (process.env.PRESENCE_NO_FETCH === '1') return { at: jst(at), atMs: at, status: 'nofetch', view: null, wish: null };
   let status = 0, z = null;
   try {
     const x = await fetch(`https://www.buyma.com/item/${id}/`, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) });

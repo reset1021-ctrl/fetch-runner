@@ -9,6 +9,7 @@ import { INCREMENTAL_SHOPS, runIncremental } from './incremental.mjs';
 import { lnccCode } from './lncc-code.mjs';
 import { kakunin } from './kakunin.mjs';
 import { takai } from './takai.mjs';
+import { NO_FETCH, guardGet, guardedFetch } from './no-fetch.mjs';   // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1）
 
 const SHEET = process.env.SHEET_ID;          // BUYMAの結果を書く表（候補プール）
 const RAW = process.env.RAW_SHEET_ID;         // Shopify全商品を書く表（大きいので別の表）
@@ -25,12 +26,15 @@ let wq = Promise.resolve();                     // シートへの書き込み�
 const inOrder = f => (wq = wq.then(f, f));
 const say = s => { console.log(s); log.push(s); };
 
-async function get(url) {
+async function getRaw(url) {
   try {
     const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja,en;q=0.8' }, redirect: 'follow', signal: AbortSignal.timeout(30000) });
     return { st: r.status, body: r.status === 200 ? await r.text() : '' };
   } catch (e) { return { st: e.name === 'TimeoutError' ? 'timeout' : 'err', body: '' }; }
 }
+// 試し実行（PRESENCE_NO_FETCH=1）では外へ出ずに「取得なし（試し）」の印を返す（no-fetch.mjs）。
+// 差分収集（incremental.mjs）へ渡す ctx.get もこの get なので、そちらも一緒に止まる
+const get = guardGet(getRaw);
 
 // ===== Shopify：店ごとに products.json を最後のページまで。店ごとに別の表「S_<店>」へ書く =====
 // Shopify は1つの一覧で100ページ（25,000件）までしか出さない。そこで止まった店は、商品の棚（コレクション）ごとに
@@ -77,6 +81,7 @@ async function shopify() {
   const todo = Object.entries(shops).filter(([shop]) => again ? !(prev[shop] && String(prev[shop][4] || '').startsWith('棚ごと')) : !cont || (prev[shop] && prev[shop][1] === 'いいえ'));
   if (cont) say(`続きの回：全部取れていない店 ${todo.map(x => x[0]).join('・') || 'なし'}`);
   for (const [shop] of Object.entries(shops)) if (!todo.find(x => x[0] === shop) && prev[shop]) state.push(prev[shop].slice(0, 9));
+  if (NO_FETCH) return say(`Shopify：試し（取得なし）・対象 ${todo.length}店は取りに行かず未処理（PRESENCE_NO_FETCH=1）`);
   await Promise.all(todo.map(async ([shop, root]) => {
     const byH = new Map();
     // 続きから取る店：続きの回（cont）はもちろん、前回「棚ごと」で全部取れなかった店は通常の回でも前回の結果を引き継ぐ
@@ -160,6 +165,7 @@ async function buyma() {
   const DAY_CAP = 3500; const room = Math.max(0, DAY_CAP - doneToday);
   if (!room) { say(`BUYMA：今日はすでに ${doneToday}件 確かめた（1日の上限 ${DAY_CAP}件）→ この回は休む`); await runLog(0, {}, 0, '1日の上限に届いた', doneToday); return; }
   const H = ['品番(正規化)', '品番', '他店最安', '件数', '最安の店', '時刻(ms)', '時刻(JST)'];
+  if (NO_FETCH) { say(`BUYMA：試し（取得なし）・取得が必要な対象 ${codes.length}件は取りに行かず未処理（PRESENCE_NO_FETCH=1）`); await runLog(0, { nofetch: codes.length }, 0, '試し（取得なし）', doneToday); return; }
   const st = {}; let buf = [], done = 0, n429 = 0, cons429 = 0, why = '時間切れ・対象を回り切った';
   for (const c of codes) {
     if (done >= room) { why = '1日の上限に届いた'; break; }
@@ -193,7 +199,7 @@ const locs = x => [...x.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(m => m[1].
 const isProd = u => /product|produc|prodotto|\/p\/|\/prd\/|\/item|-p\d|\d{6,}|\.html$/i.test(u) && !/sitemap/i.test(u);
 async function gz(url) {
   if (!/\.gz($|\?)/.test(url)) return (await get(url)).body;
-  try { const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) }); const { gunzipSync } = await import('node:zlib'); return gunzipSync(Buffer.from(await r.arrayBuffer())).toString(); } catch { return ''; }
+  try { const r = await guardedFetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) }); const { gunzipSync } = await import('node:zlib'); return gunzipSync(Buffer.from(await r.arrayBuffer())).toString(); } catch { return ''; }
 }
 async function productUrls(cfg) {
   // 店ごとの指定：maps＝読む商品サイトマップを直接、index＋only＝目次から名前で絞る（言語・国違いの重複を除くため）
@@ -229,6 +235,7 @@ function ldPick(html) {
     cur: g(/"priceCurrency"\s*:\s*"([A-Z]{3})"/) || meta('product:price:currency'), avail: g(/availability"\s*:\s*"[^"]*\/(\w+)/) };
 }
 async function pages() {
+  if (NO_FETCH) return say('サイトマップの店：試し（取得なし）のため取りに行かない（PRESENCE_NO_FETCH=1）');
   const { sitemap } = JSON.parse(fs.readFileSync('shops.json', 'utf8'));
   const H = ['店', 'URL', 'ブランド', '商品名', '品番(sku/mpn)', '値段', '通貨', '在庫', '取得時刻(JST)', '品番全文(Code)', '検索キー', '店内コード'];
   const cur = Object.fromEntries((RAW ? await readRange(RAW, "'サイトマップの進み'!A2:B") : []).map(r => [r[0], Number(r[1] || 0)]));
@@ -319,6 +326,7 @@ async function step2() {
   const have = new Set((await readRange(MASTER, "'Step2 取得（GitHub）'!A2:A")).map(r => String(r[0])));
   const todo = q.slice(cursor).filter(r => r[0] && !have.has(String(r[0])));
   say(`Step 2：対象 ${q.length}件・処理済み ${cursor}件・GitHubで取る残り ${todo.length}件`);
+  if (NO_FETCH) return say(`Step 2：試し（取得なし）・残り ${todo.length}件は取りに行かず未処理（PRESENCE_NO_FETCH=1）`);
   let buf = [], n = 0; const st = {};
   for (const [id, code0] of todo) {
     if (left() < 2 * 60000) break;
@@ -344,6 +352,7 @@ async function step2() {
 // 送信用JSONの自動作成 claudeBuildJson が読む）。1件ごとに1.5秒あける ---
 async function cand() {
   const MID = process.env.MASTER_ID; if (!MID || !RAW) return say('候補の補足：設定が無い');
+  if (NO_FETCH) return say('候補の補足：試し（取得なし）のため取りに行かない（PRESENCE_NO_FETCH=1）');
   const rows = await readRange(MID, "'新規出品候補'!F2:Z");
   // 12/12 Apps Script が書く「補足が要るURL」（入口の行の分も入る）も対象にする
   let more = []; try { more = (await readRange(RAW, "'補足が要るURL'!A2:B")).map(r => { const x = []; x[0] = r[0]; x[20] = r[1]; return x; }); } catch { }

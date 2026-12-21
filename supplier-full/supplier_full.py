@@ -95,6 +95,9 @@ class FetchError(Exception):
 
 def http_get(url, timeout=60):
     """curl で取得。(status, body) を返す。403/429 は StopShop。"""
+    # 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・fetch-runner/no-fetch.mjs と同じ決まり）
+    if os.environ.get("PRESENCE_NO_FETCH") == "1":
+        raise FetchError("取得なし（試し）: PRESENCE_NO_FETCH=1")
     cmd = ["curl", "-s", "-L", "-A", UA, "--max-time", str(timeout),
            "-w", "\n%{http_code}", url]
     try:
@@ -240,6 +243,9 @@ def fetch_shopify(shop, stats):
 
 def http_get_text(url, timeout=60):
     """gzip 圧縮されたサイトマップにも対応するテキスト取得。"""
+    # 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・fetch-runner/no-fetch.mjs と同じ決まり）
+    if os.environ.get("PRESENCE_NO_FETCH") == "1":
+        raise FetchError("取得なし（試し）: PRESENCE_NO_FETCH=1")
     cmd = ["curl", "-s", "-L", "-A", UA, "--max-time", str(timeout),
            "-w", "\n%{http_code}", url]
     try:

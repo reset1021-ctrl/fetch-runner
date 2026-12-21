@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, mergeSearchResults, V2, colorFieldFallback, fetchBuymaPage } from './kakunin.mjs';
+import { NO_FETCH, guardedFetch } from './no-fetch.mjs';   // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1）
 import { recheckForm1, colorWordsOf, ownColors } from './form1.mjs';
 import { FORBIDDEN_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
@@ -50,6 +51,7 @@ async function check() {
 }
 // カタログ画像の試し：決めた1件だけを出す（12/16 7:59 陽貴さん「はい、1件だけ本番のBUYMAに出品して試してよいです」）。2回目は送らない。中身と値段は表にだけ書く
 async function tameshi(x, set) {
+  if (NO_FETCH) return say('試し：取得なし（試し）のため取りにも送りにも行かない（PRESENCE_NO_FETCH=1）');
   const imgs = String(process.env.IMGS || '').split(/[\s,]+/).filter(Boolean), put = (a, b) => append(OUT, '試し出品', ['時刻', '項目', '中身'], [[jst(), a, b]]);
   if (!x) return say('試し：候補に無い（在庫切れか対象外）ので出さない');
   if (!imgs.length || imgs.some(u => !u.startsWith('https://cdn-catalog-images.buyma.com/item/'))) return say('試し：カタログ以外の画像が混ざっているので出さない');
@@ -82,7 +84,7 @@ async function main() {
   // 為替：毎日の実際のレート×1.0363（UECの計算と同じ。ANTONIOLI はユーロの1.10倍）。今使っている値から2%以上ずれた時だけ入れ替える（11/18 陽貴さん「はい」の決まり。係が12/02に止まってから手つかずだった）
   try {
     const FH = ['時刻', 'USD', 'EUR', 'GBP', 'CAD', 'ANTONIOLI', '時刻(ms)'], K = ['USD', 'EUR', 'GBP', 'CAD', 'ANTONIOLI'], old = (await read(OUT, "'為替'!A2:G", false)).filter(x => num(x[6])).sort((a, b) => num(b[6]) - num(a[6]))[0]; if (old) K.forEach((k, i) => { if (num(old[i + 1])) fx[k] = num(old[i + 1]); });
-    const q = (JSON.parse(await (await fetch('https://open.er-api.com/v6/latest/JPY', { signal: AbortSignal.timeout(30000) })).text()) || {}).rates || {}, now = fxNext(q); if (!now) throw new Error('レートが取れない');
+    const q = (JSON.parse(await (await guardedFetch('https://open.er-api.com/v6/latest/JPY', { signal: AbortSignal.timeout(30000) })).text()) || {}).rates || {}, now = fxNext(q); if (!now) throw new Error('レートが取れない');
     const off = K.filter(k => !fx[k] || Math.abs(now[k] / fx[k] - 1) >= 0.02); if (off.length) { off.forEach(k => { fx[k] = now[k]; }); if (off.includes('EUR')) fx.ANTONIOLI = now.ANTONIOLI; await append(OUT, '為替', FH, [[jst(), ...K.map(k => fx[k]), Date.now()]]); }
     say(`為替 ドル${fx.USD}・ユーロ${fx.EUR}・ポンド${fx.GBP}・カナダドル${fx.CAD}（今日の値 ${K.slice(0, 4).map(k => now[k]).join('・')}）${off.length ? '入れ替えた：' + off.join('・') : 'ずれは2%未満'}`);
   } catch (e) { say('為替は前の値のまま：' + String(e && e.message || e).slice(0, 80)); }
@@ -196,10 +198,11 @@ async function main() {
   // 売れ筋からの逆引き（12/15 21:59 陽貴さん「BUYMA売れ筋から逆引きは？」。11/19に決めた「人気順の上位240位に同じ品番があるか」の物差し）
   // カテゴリごとの人気順の上位3ページを1日1回読み、商品名に入っている品番をうちの品番と突き合わせる。当たった物は先に最安を確かめ、点数に3点足す。ここで失敗しても本体は止めない
   let hot = new Set(), hotStop = '';
-  try {
+  if (NO_FETCH) say('売れ筋の逆引き：試し（取得なし）のため取りに行かない（PRESENCE_NO_FETCH=1）');
+  else try {
     const ids = [...new Set(CAT.flatMap(c => [c[1], c[2]]).filter(Boolean))], got = new Map(); for (const x of await read(OUT, "'人気'!A2:D", false)) { const k = x[0] + '_' + x[1]; if (!got.has(k) || num(got.get(k)[2]) < num(x[2])) got.set(k, x); }
     const todo = [1, 2, 3].flatMap(g => ids.map(i => [i, g])).filter(([i, g]) => { const o = got.get(i + '_' + g); return !o || Date.now() - num(o[2]) > 864e5; }).slice(0, 110), add = []; let bad = 0;
-    for (const [i, g] of todo) { if (left() < 30 * 60000 || bad >= 5) break; let st = 0, b = ''; try { const x = await fetch(`https://www.buyma.com/r/-C${i}${g > 1 ? '_' + g : ''}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); st = x.status; b = st === 200 ? await x.text() : ''; } catch { }
+    for (const [i, g] of todo) { if (left() < 30 * 60000 || bad >= 5) break; let st = 0, b = ''; try { const x = await guardedFetch(`https://www.buyma.com/r/-C${i}${g > 1 ? '_' + g : ''}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); st = x.status; b = st === 200 ? await x.text() : ''; } catch { }
       if (st === 403 || st === 429) { hotStop = `BUYMAが${st}を返したので止めた`; break; } if (st !== 200) bad++; else { bad = 0; const row = [i, g, Date.now(), hotWords(b).join(' ').slice(0, 45000)]; add.push(row); got.set(i + '_' + g, row); } await sleep(2500); }
     if (add.length) await append(OUT, '人気', ['カテゴリ', 'ページ', '時刻(ms)', '品番らしい文字'], add);
     const words = new Set([...got.values()].filter(x => Date.now() - num(x[2]) < 3 * 864e5).flatMap(x => String(x[3] || '').split(' ').filter(Boolean))); hot = hotMatch(words, [...best.keys(), ...cur.map(c => N(c.sku))]);
@@ -227,21 +230,22 @@ async function main() {
   // BUYMAへ送れない間は、送る用に空けている21分も確認に使う。送れる時刻になったら確認をやめて、すぐ送る（12/16 21:45。赤字の値段の直しを、枠が空いてすぐ始めるため）
   const W = LIVE === 'yes' ? waitUntil((await read(OUT, "'送信記録'!A2:I", false)).filter(x => num(x[8]))) : { last: 0, until: 0 }, blocked = Date.now() < W.until; if (checkMode(W, blocked, Date.now()) === 'send') say('送る枠が空いて1時間以内なので、確認をとばして先に送る');
   // italist は全部を読むのに1日かかる。出品中の物だけを、BUYMAの確認と並べて商品ページの控え（.js）で読む。今は表に書いて、前の値段と合うかを比べるだけ。値段の計算にはまだ使わない（通貨が見る場所で変わる恐れがあるため。12/16 22:35）
-  let yomiEnd = false; const yomi = (async () => { const root = cfg.shopify.italist, info = shopInfo.italist; if (LIVE === 'test' || process.env.KARA || !root || !info) return;
+  let yomiEnd = false; const yomi = (async () => { const root = cfg.shopify.italist, info = shopInfo.italist; if (NO_FETCH) return say('italist の出品中の読み直し：試し（取得なし）のため取りに行かない（PRESENCE_NO_FETCH=1）'); if (LIVE === 'test' || process.env.KARA || !root || !info) return;
     const YH = ['handle', '値段', '在庫', 'サイズ', '時刻(ms)', '応答', '表の値段', '表の在庫'], old = new Map((await read(OUT, "'出品中の読み直し'!A2:H", false)).map(x => [x[0], x])), L = cur.filter(c => c.shop === 'italist').map(c => handle(c.url)).filter(Boolean).map(h => [h, num((old.get(h) || [])[4]) || 0]).filter(x => Date.now() - x[1] > 4 * 36e5).sort((a, b) => a[1] - b[1]); let y = 0, ng = 0;
-    for (const [h] of L) { if (yomiEnd || ng >= 5 || left() < 8 * 60000) break; let s = 0, j = null; try { const q = await fetch(`${root}/products/${h}.js`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }, signal: AbortSignal.timeout(20000) }); s = q.status; if (s === 200) j = JSON.parse(await q.text()); } catch { s = s || 'err'; } if (s === 403 || s === 429) break; if (s !== 200 && s !== 404) ng++; else ng = 0;
+    for (const [h] of L) { if (yomiEnd || ng >= 5 || left() < 8 * 60000) break; let s = 0, j = null; try { const q = await guardedFetch(`${root}/products/${h}.js`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }, signal: AbortSignal.timeout(20000) }); s = q.status; if (s === 200) j = JSON.parse(await q.text()); } catch { s = s || 'err'; } if (s === 403 || s === 429) break; if (s !== 200 && s !== 404) ng++; else ng = 0;
       const d = info.detail.get(h) || {}, av = j ? (j.variants || []).filter(v => v.available) : [], i = j ? (j.options || []).findIndex(o => /size/i.test(String((o && o.name) || o))) : -1;
       if (j || s === 404) { old.set(h, [h, av.length ? Math.max(...av.map(v => v.price)) / 100 : '', av.length ? 'あり' : 'なし', i < 0 ? '' : [...new Set(av.map(v => v['option' + (i + 1)]).filter(Boolean))].join('/'), Date.now(), s, d.price ?? '', d.stock || '']); y++; } await sleep(1500); }
     if (y) await replaceAll(OUT, '出品中の読み直し', YH, [...old.values()]); const V = [...old.values()].filter(x => num(x[1]) && num(x[6])), eq = V.filter(x => Math.abs(num(x[1]) / num(x[6]) - 1) < 0.01).length;
     say(`italist の出品中の読み直し（比べるだけ）：対象 ${L.length}件・この回に読んだ ${y}件・値段が表と同じ ${eq}件／${V.length}件・表では在庫ありで今は在庫なし ${[...old.values()].filter(x => x[7] === 'あり' && x[2] === 'なし').length}件`); })().catch(e => say('italist の読み直しは止まった（本体は続ける）：' + String(e && e.message || e).slice(0, 80)));
+  if (NO_FETCH) { for (const w of want) asked.add(w.id ? '#' + w.id : N(w.sku)); stopWhy = `試し（取得なし）・取得が必要な ${want.length}件は取りに行かず未処理`; say(`最安の確認：試し（取得なし）・対象 ${want.length}件は取りに行かない（PRESENCE_NO_FETCH=1）`); }
   for (const w of want) {
     if (checkMode(W, blocked, Date.now()) === 'send') { stopWhy = '送る枠が空いたので、確認をやめて送る'; break; }
     if (hotStop) break; const k = w.id ? '#' + w.id : N(w.sku); if (asked.has(k)) continue; if (left() < (blocked ? 6 : LIVE === 'yes' ? 21 : LIVE ? 25 : 6) * 60000) { stopWhy = 'この回の時間切れ'; break; } asked.add(k);
     if (w.id) {   // 反応の読み直し。読めない時は前の数字のまま
-      if (rng >= 10) continue; let s2 = 0, b2 = ''; try { const x = await fetch(`https://www.buyma.com/item/${w.id}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s2 = x.status; b2 = s2 === 200 ? await x.text() : ''; } catch { }
+      if (rng >= 10) continue; let s2 = 0, b2 = ''; try { const x = await guardedFetch(`https://www.buyma.com/item/${w.id}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s2 = x.status; b2 = s2 === 200 ? await x.text() : ''; } catch { }
       if (s2 === 403 || s2 === 429) { stopWhy = `BUYMAが${s2}を返したので止めた`; break; } const z = reaction(b2); if (z) { const row = [w.id, z.view, z.wish, '', Date.now()]; rbuf.push(row); putRx(row); rn++; rng = 0; } else rng++;   // カートは公開ページに数字が無いので取得しない。空（未取得）で記録し、前の値を写さない（2026-12-20 論点7） await sleep(2500); continue;
     }
-    let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
+    let r, body = ''; try { const x = await guardedFetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
     if (r === 200 || r === 404) { err = 0; let m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 };
       // 形①（色番号などを外した形）でも確かめる。元の形で競合なしなら形①の結果で記録し、
@@ -251,7 +255,7 @@ async function main() {
       {
         const hadRivals = m.cnt > 0;
         const rc = await recheckForm1({ sku: w.sku, pace: () => sleep(2500),
-          check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
+          check: async f => { try { const x = await guardedFetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
           parse: async (b, f) => {
             const oc = ownColors({ baseRaw: w.raw, baseStale: w.baseStale, sku: w.sku, name: w.name }).colors;   // 自分の色は土台（webhook の options の色）を正とし、無い時だけタイトル（2026-12-21）。土台より後の画面操作がある物は土台を使わない
             const r1 = buymaSearch(b, f, w.brand, oc);
@@ -326,7 +330,7 @@ async function main() {
   // 出す直前の見直し：他店の最安が1日より前の物だけ、送る直前にもう一度見る。もう利益が出ない物は送らない。BUYMAへ送る回数（2,500件）は増えない
   const rs = { seen: 0, same: 0, moved: 0, drop: 0, ng: 0 }; let rstop = false;
   const fresh = async (c, kind) => { const k = N(c.sku), m = minOf.get(k); if (!m || c.red || Date.now() - m.at < day || rstop) return rstop && m && Date.now() - m.at >= day ? false : true;
-    let s = 0, b = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(c.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s = x.status; b = s === 200 ? await x.text() : ''; } catch { } await sleep(2500);
+    let s = 0, b = ''; try { const x = await guardedFetch(`https://www.buyma.com/r/${encodeURIComponent(c.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s = x.status; b = s === 200 ? await x.text() : ''; } catch { } await sleep(2500);
     if (s === 403 || s === 429) { rstop = true; return false; } if (s !== 200 && s !== 404) { rs.ng++; return false; } rs.seen++;
     let q = s === 200 ? buymaSearch(b, c.sku, c.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 };
     // 形①でも確かめてから記録する（2026-12-21）。元の形で競合なしで形①でも確かめられなければ、記録せず送らない。
@@ -335,7 +339,7 @@ async function main() {
     {
       const hadRivals = q.cnt > 0;
       const rc = await recheckForm1({ sku: c.sku, pace: () => sleep(2500),
-        check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
+        check: async f => { try { const x = await guardedFetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
         parse: async (b2, f) => {
           const oc = ownColors({ baseRaw: c.raw, baseStale: staleBase(c), sku: c.sku, name: c.name }).colors;   // 自分の色は土台（webhook の options の色）を正とし、無い時だけタイトル（2026-12-21）。土台より後の画面操作がある物は土台を使わない
           const r1 = buymaSearch(b2, f, c.brand, oc);

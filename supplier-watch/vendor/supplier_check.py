@@ -42,6 +42,9 @@ SIZE_NAMES = {"size", "taglia", "taille", "größe", "talla"}
 
 def fetch(url, method="GET", timeout=25):
     """(status, headers_dict_lower, body_bytes) を返す。リダイレクトは追わない。"""
+    # 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・fetch-runner/no-fetch.mjs と同じ決まり）
+    if os.environ.get("PRESENCE_NO_FETCH") == "1":
+        raise RuntimeError("取得なし（試し）: PRESENCE_NO_FETCH=1")
     with tempfile.NamedTemporaryFile(delete=False) as tf:
         body_path = tf.name
     try:

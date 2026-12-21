@@ -18,6 +18,7 @@
 // - 止まらずに対象を回り切った回があれば、連続停止日数は 0 に戻る。
 import fs from 'node:fs';
 import { recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldKept, ownColors } from './form1.mjs';
+import { NO_FETCH, guardGet } from './no-fetch.mjs';   // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1）
 
 const SHEET = process.env.SHEET_ID;
 const MAX_MIN = Number(process.env.MAX_MIN || 50);
@@ -66,12 +67,15 @@ if (MOCK) {
 }
 
 // ===== BUYMA 検索ページの取得と解析 (ローカル版 price-check.mjs と同じ読み方) =====
-async function get(url) {
+async function getRaw(url) {
   try {
     const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja,en;q=0.8' }, redirect: 'follow', signal: AbortSignal.timeout(30000) });
     return { st: r.status, body: r.status === 200 ? await r.text() : '' };
   } catch { return { st: 'err', body: '' }; }
 }
+// 試し実行（PRESENCE_NO_FETCH=1）では外へ出ずに「取得なし（試し）」の印を返す（no-fetch.mjs）。
+// 呼び出し側は st が 200/404 以外の物を結果に書かないため、印の件は記録されず集計 (tally) にだけ出る
+const get = guardGet(getRaw);
 function parse(html, code, brand, origColors) {
   const key = N(code), br = N(brand); const prices = [];
   for (let b of html.split(/<li[^>]*class="[^"]*\bproduct\b[^"]*"/).slice(1)) {
@@ -171,7 +175,7 @@ for (const t of due) {
     done++;
   }
   if (buf.length >= 50) { await store.appendResults(buf); buf = []; }
-  await sleep(pace);
+  if (!NO_FETCH) await sleep(pace);   // 試し（取得なし）では外へ出ないので間隔も空けない
 }
 if (buf.length) await store.appendResults(buf);
 
@@ -188,5 +192,6 @@ if (stoppedAt) {
   state['連続停止日数'] = '0';   // 止まらずに回り切った → 連続カウントを戻す
 }
 state['速度モード'] = half ? '半速' : '通常';   // この回に使った速度の記録 (判定は最終停止日から行う)
-await store.writeState(state);
+if (NO_FETCH) say('第2層：試し（取得なし）のため状態タブは書かない（PRESENCE_NO_FETCH=1）');
+else await store.writeState(state);
 say(`第2層：この回 ${done}件を調べてシートに書いた (応答の番号別 ${JSON.stringify(tally)}・対象の残り ${due.length - done}件は次の回)`);

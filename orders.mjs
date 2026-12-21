@@ -91,6 +91,9 @@ export function pick(list, had, now = Date.now()) {
 }
 export const verdict = (v, was) => { const a = v.length ? Math.min(...v.map(y => y.price)) / 100 : null; return [a ?? '', v.map(y => y.option1).slice(0, 30).join('/'), !v.length ? '在庫なし：発注しない' : was && a > was * 1.01 ? '店が値上げ：粗利を計算し直してから発注' : '在庫あり：注文のサイズがあるか列で確かめて発注']; };
 async function main() {
+  // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・no-fetch.mjs と同じ決まり）。
+  // 注文の確認は BUYMA API・仕入れ先・GitHub へ取りに行くため、試しでは入口で止める
+  if (process.env.PRESENCE_NO_FETCH === '1') return say('注文の確認：試し（取得なし）のため取りに行かない（PRESENCE_NO_FETCH=1）');
   const beat = (await read(OUT, "'動作'!A2:C"))[0] || []; if (process.env.FORCE !== '1' && num(beat[1]) && Date.now() - num(beat[1]) < EVERY * 60000) return say('注文の確認：前の確認から間もないのでとばす');
   const kv = await read(RAW, "'送信の合言葉'!A1:A2"), key = (kv[0] || [])[0], gate = (kv[1] || [])[0]; if (!key || !gate) throw new Error('合言葉が無い');
   const tk = JSON.parse(await (await fetch(`${gate}?op=ghjobs&n=0&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90000) })).text()).token; if (!tk) throw new Error('鍵をもらえない');

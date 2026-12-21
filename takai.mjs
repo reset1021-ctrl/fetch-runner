@@ -4,6 +4,7 @@
 // 決まり：1件ごとに2.5秒あける／403・429はすぐ止める（迂回しない）／自分の出品は数えない。数字は記録（ログ）に出さず表へだけ書く。
 import { append, readRange } from './sheets.mjs';
 import { buymaSearch } from './kakunin.mjs';
+import { NO_FETCH, guardedFetch } from './no-fetch.mjs';   // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1）
 import { N, fee } from './send-queue.mjs';
 import { google } from 'googleapis';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -18,6 +19,7 @@ export async function takai(IN, LEDGER, say, leftMs) {
   // 再確認：TAKAI_ONLY に品番か商品IDを並べると、その品だけを「済み」を無視して調べ直し、「再確認」タブへ書く（値下げ24時間後の確認用・12/12）
   const only = String(process.env.TAKAI_ONLY || '').split(/[,\s]+/).filter(Boolean);
   const OUT = only.length ? '再確認' : '結果';
+  if (NO_FETCH) return say(`高い出品チェック：試し（取得なし）・取得が必要な対象 ${rows.length}件は取りに行かず未処理（PRESENCE_NO_FETCH=1）`);
   const done = only.length ? new Set() : new Set((await readRange(IN, "'結果'!B2:B").catch(() => [])).map(r => String(r[0])));
   const H = ['品番', '商品ID', '今の値段', '他店最安', '差額', '他店の件数', '最安の店', '原価', '値段の案', '案の粗利', '判定', '注文に近い印', '時刻(JST)'];
   const st = {}; let buf = [], n = 0, why = '回り切った';
@@ -29,8 +31,9 @@ export async function takai(IN, LEDGER, say, leftMs) {
     if (!c) { cnt['原価なしで対象外'] = (cnt['原価なしで対象外'] || 0) + 1; continue; }  // 12/12 Museと合意：原価が無い品は下限が出せないので回さない
     if (leftMs() < 40000) { why = '時間切れ（次の回で続きから）'; break; }
     let g;
-    try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(code)}/`, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); g = { st: x.status, body: x.status === 200 ? await x.text() : '' }; }
-    catch (e) { g = { st: 'err', body: '' }; }
+    try { const x = await guardedFetch(`https://www.buyma.com/r/${encodeURIComponent(code)}/`, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); g = { st: x.status, body: x.status === 200 ? await x.text() : '' }; }
+    catch (e) { g = { st: e && e.nofetch ? 'nofetch' : 'err', body: '' }; }
+    if (g.st === 'nofetch') { why = '試し（取得なし）'; break; }   // PRESENCE_NO_FETCH=1 の時は結果に書かず止める
     st[g.st] = (st[g.st] || 0) + 1;
     if (g.st === 403 || g.st === 429) { why = `BUYMA が ${g.st} → 止めた（迂回しない）`; break; }
     let row;

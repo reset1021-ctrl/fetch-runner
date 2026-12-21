@@ -429,6 +429,12 @@ def main():
                     help="Drive へ書かない（判定だけ）")
     args = ap.parse_args()
 
+    # 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・fetch-runner/no-fetch.mjs と同じ決まり）。
+    # 巡回（仕入れ先への取得）を始める前に止める
+    if os.environ.get("PRESENCE_NO_FETCH") == "1":
+        print("取得なし（試し）: PRESENCE_NO_FETCH=1 のため仕入れ先を取りに行かない")
+        return 0
+
     folder_id = os.environ.get("SUPPLIER_WATCH_STATE_FOLDER_ID", "")
     sheet_id = os.environ.get("SUPPLIER_WATCH_SHEET_ID", "")
     root = os.environ.get("SUPPLIER_WATCH_ROOT",

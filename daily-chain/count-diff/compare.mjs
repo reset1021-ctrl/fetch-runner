@@ -50,6 +50,9 @@ function fetchMaterial() {
 }
 
 async function fetchPage(n) {
+  // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・fetch-runner/no-fetch.mjs と同じ決まり）。
+  // 取得なしのエラーとして記録に残す（main の catch で status='error'・この文言が入る）
+  if (process.env.PRESENCE_NO_FETCH === '1') throw new Error('取得なし（試し）: PRESENCE_NO_FETCH=1 のため BUYMA へ取りに行かない');
   const res = await fetch(`https://www.buyma.com/buyer/${BUYER_ID}/item_${n}.html`,
     { headers: { 'User-Agent': UA } });
   if (res.status === 403 || res.status === 429) {

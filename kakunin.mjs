@@ -5,17 +5,20 @@
 // 原価などの中身は記録（ログ）に出さない（公開リポジトリのため）。件数だけ出す。
 import { append, readRange } from './sheets.mjs';
 import { decide, N } from './send-queue.mjs';
+import { NO_FETCH, guardGet } from './no-fetch.mjs';   // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1）
 import { recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldKept, ownColors } from './form1.mjs';
 const MY_BUYER = '12885206';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const jst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
-async function get(url) {
+async function getRaw(url) {
   try {
     const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja,en;q=0.8' }, redirect: 'follow', signal: AbortSignal.timeout(30000) });
     return { st: r.status, body: r.status === 200 ? await r.text() : '' };
   } catch (e) { return { st: e.name === 'TimeoutError' ? 'timeout' : 'err', body: '' }; }
 }
+// 試し実行（PRESENCE_NO_FETCH=1）では外へ出ずに「取得なし（試し）」の印を返す（no-fetch.mjs）
+const get = guardGet(getRaw);
 // 商品ページ等の取得はこの部品を入口間で共有する（色の欄で照らす段の追加取得にも使う）
 export { get as fetchBuymaPage };
 // 色番号などを省いて書いた、同じ品番らしい出品か（12/16 GUCCI 837280AAE38 5753 を最安と数えたが、837280AAE38 とだけ書いた安い出品があった）。
@@ -96,6 +99,7 @@ export async function kakunin(RAW, say, leftMs) {
   const codes = q
     .map(r => String(r[1])).filter(c => { const k = N(c); if (!k || seen.has(k) || recent.has(k)) return false; seen.add(k); return true; });
   say(`最安確認：先頭の周期 ${cyc}・キュー ${q.length}行・対象一覧 ${targets.size}件・既存 ${existing.size}件 → この回の候補 ${codes.length}件`);
+  if (NO_FETCH) return say(`最安確認：試し（取得なし）・取得が必要な候補 ${codes.length}件は取りに行かず未処理（PRESENCE_NO_FETCH=1）`);
   const st = {}; let buf = [], sq = [], done = 0, added = 0, why = '対象を回り切った', consErr = 0; const queued = new Set();
   const f1 = { found: 0, none: 0, unknown: 0, merged: 0 };   // 形①での確かめ直しの内訳
   const flush = async () => {

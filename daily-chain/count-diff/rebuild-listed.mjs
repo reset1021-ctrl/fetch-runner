@@ -98,7 +98,10 @@ function clearRange(range) {
 
 // ---- BUYMA商品ページ (実物): realign.mjs と同じ読み方 -----------------------
 let itemPageBlocked = false;
+// 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・fetch-runner/no-fetch.mjs と同じ決まり）
+if (process.env.PRESENCE_NO_FETCH === '1') console.log('取得なし（試し）: PRESENCE_NO_FETCH=1 のため商品ページを取りに行かない（全件 取れなかった扱い）');
 async function fetchItemPage(id) {
+  if (process.env.PRESENCE_NO_FETCH === '1') return null;
   if (itemPageBlocked) return null;
   const res = await fetch(`https://www.buyma.com/item/${id}/`, { headers: { 'User-Agent': UA } });
   if (res.status === 403 || res.status === 429) { itemPageBlocked = true; return null; }
