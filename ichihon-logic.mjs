@@ -1,5 +1,6 @@
 // BUYMA 一本プログラムの計算だけの部分（2026-12-15 陽貴さん「一本のプログラムにする」）。通信はしない。
 // 原価・利益・点数の式は、これまで使ってきた Step 3 の式をそのまま移した物。
+import { FORBIDDEN_SHOPS } from './send-queue.mjs';
 export const N = s => String(s ?? '').normalize('NFKD').toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const num = v => { const n = Number(String(v ?? '').replace(/[,¥\s]/g, '')); return String(v ?? '').trim() === '' || !Number.isFinite(n) ? null : n; };
 export const fee = p => p < 10000 ? 55 : p < 20000 ? 110 : p < 100000 ? 165 : 220;
@@ -185,3 +186,9 @@ export function sentRow(r, matSku, shops) {
 export const candScore = (hotHit, catHit, brandLikes) => (hotHit ? 1e6 : 0) + (catHit ? 5e5 : 0) + Math.min(1e5, brandLikes || 0);
 // 次の回へつなぐか（2026-12-21）：確認の残り（leftWant＝この回に並べて見きれなかった分）があれば、時間切れ・正常終了の回はつなぐ。BUYMAに止められた回（403・429）と送る枠の都合で止めた回、接続の失敗が続いた回はつながない（同じ失敗を繰り返さない）。以前は数え直し待ち（waitCur・waitCand）と送信の残り（rest）しか見ておらず、数え直しが終わった後は「残り0」と判断して止まり、定時の拾い直しだけになっていた（2026-12-21未明〜朝の止まりの原因）
 export const chainMore = ({ live, halt, waitCand = 0, waitCur = 0, rest = 0, stopWhy = '', leftWant = 0 }) => !['test', 'probe'].includes(live) && !halt && (waitCand + waitCur > 0 || rest > 20 || (leftWant > 0 && (stopWhy === '' || stopWhy === 'この回の時間切れ'))) && !/BUYMAが/.test(stopWhy || '');
+// 画像が使えない店（候補の関門・2026-12-21）：2026-12-17 陽貴さん「新しい出品の写真は店の写真でも出す。外すのは画像が使えない5店だけ」を受けて、
+// それまでの関門（画像OKと確かめた店だけ通す IMAGE_OK_SHOPS＝0店＋保留の店 NEW_HOLD_SHOPS を落とす。結果として全店の候補が落ちていた）を置き換えた物。
+// 中身は禁止の仕入れ先（send-queue.mjs の FORBIDDEN_SHOPS＝World_Class_Fashion・THE_WEBSTER・The_Double_F・MICHELE_FRANZESE）に FARFETCH・CETTIRE を加えた集合。
+// 店名は N と同じ正規化（大文字化＋英数字以外を除く）で比べるので、空白・アンダースコア・大文字小文字の表記ゆれは同一視する
+const IMAGE_NG_KEYS = new Set([...FORBIDDEN_SHOPS, 'FARFETCH', 'CETTIRE'].map(s => N(s)));
+export const imageNgShop = shop => IMAGE_NG_KEYS.has(N(shop));

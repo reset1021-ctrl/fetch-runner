@@ -7,9 +7,9 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, V2 } from './kakunin.mjs';
-import { FORBIDDEN_SHOPS, NEW_HOLD_SHOPS, IMAGE_OK_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
+import { FORBIDDEN_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore, imageNgShop } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -132,7 +132,7 @@ async function main() {
   // 出品を止めている店の分も含めた候補の全部（12/16 15:39 陽貴さん「候補の値段の確認は全てプログラムに」）。値段を確かめて件数を出すだけで、ここから出品はしない
   const allBest = new Map(best);
   if (process.env.TAMESHI) return tameshi(best.get(N(process.env.TAMESHI)), set);
-  { let z = 0; for (const [k, v] of best) if (NEW_HOLD_SHOPS.has(v.shop) || !IMAGE_OK_SHOPS.has(v.shop)) { best.delete(k); z++; } if (z) say(`画像の確かめ待ちで新規を止めている店 ${names.filter(s => NEW_HOLD_SHOPS.has(s) || !IMAGE_OK_SHOPS.has(s)).length}店・候補 ${z}件（出品中の物はそのまま続ける）`); }
+  { let z = 0; for (const [k, v] of best) if (imageNgShop(v.shop)) { best.delete(k); z++; } if (z) say(`画像が使えない店で新規を止めている店 ${names.filter(s => imageNgShop(s)).length}店・候補 ${z}件（出品中の物はそのまま続ける）`); }
 
   // 今の出品：仕入れ先の今の値段・在庫を当てる
   let cur = (await read(OUT, "'今の出品'!A2:M")).filter(r => r[0]).map(r => ({ id: r[0], ref: r[1], sku: r[2] || '', brand: r[3], name: r[4], shop: ALIAS[r[5]] || r[5] || '', url: r[6], now: num(r[7]), old: num(r[8]), view: num(r[9]) || 0, wish: num(r[10]) || 0, cart: null, pub: r[12] || '' }));   // カートは取得できないので未取得（null）。「今の出品」のカート列は古い写しのため読まない（2026-12-20 論点7）
