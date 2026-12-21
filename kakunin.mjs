@@ -5,7 +5,7 @@
 // 原価などの中身は記録（ログ）に出さない（公開リポジトリのため）。件数だけ出す。
 import { append, readRange } from './sheets.mjs';
 import { decide, N } from './send-queue.mjs';
-import { recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldKept } from './form1.mjs';
+import { recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldKept, ownColors } from './form1.mjs';
 const MY_BUYER = '12885206';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -122,7 +122,7 @@ export async function kakunin(RAW, say, leftMs) {
       const rc = await recheckForm1({ sku: c, pace: () => sleep(2500),
         check: f => get(`https://www.buyma.com/r/${encodeURIComponent(f)}/`),
         parse: async (b, f) => {
-          const oc = colorWordsOf(c + ' ' + (t && t.name || ''));
+          const oc = ownColors({ sku: c, name: t && t.name }).colors;   // 自分の色は ownColors 経由（土台が無い対象なのでタイトル経路。土台を持つ対象が来たら自動で土台が正になる）
           const r1 = buymaSearch(b, f, t && t.brand, oc);
           if (r1) return r1;
           // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）

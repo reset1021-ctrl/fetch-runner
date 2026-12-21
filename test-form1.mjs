@@ -3,7 +3,7 @@
 // 背景：元の形で「競合なし（404／検索0件）」だった物の半数が形①では競合がいた
 // （抜き出し検証2回・各10件中5件）。形①の生成規則は検証スクリプトの正本と同一であること、
 // 確かめ直しの分岐（見つけた／なし／作れない／確かめられなかった／停止）が仕様どおりであることを確かめる。
-import { form1Of, recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldColors, colorFieldKept, ownColors, ownColorsWithFetch } from './form1.mjs';
+import { form1Of, recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldColors, colorFieldKept, ownColors, ownColorsWithFetch, baseColors } from './form1.mjs';
 import { buymaSearch, mergeSearchResults, colorFieldFallback } from './kakunin.mjs';
 
 let ng = 0;
@@ -489,6 +489,50 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   await ownColorsWithFetch({ sku: 'ABC123', name: 'バッグ', itemUrl: 'https://www.buyma.com/item/1/',
     fetchPage: async () => ({ st: 200, body: whitePage }), pace: async () => { paceCnt2++; } });
   check('自出品の色（取得）: pace は取得の前に1回', paceCnt2 === 1);
+}
+
+// --- 自分の商品の色は、土台（webhook の最新レコード）から読む（2026-12-21 組み込み） ---
+// 実レコードの形：options に {type:'color', value:'ホワイト', master_id:1} が入る
+// （colorSizes は入っていない。APIログブック webhook タブの実レコード6件で確認）。
+{
+  const baseJson = JSON.stringify({ id: 143448333, name: 'GIVENCHY シャツ ホワイト', price: 263900,
+    options: [{ type: 'size', value: '36', master_id: 2, position: 1 }, { type: 'color', value: 'ホワイト', master_id: 1, position: 1 }],
+    variants: [{ options: [{ type: 'size', value: '36' }, { type: 'color', value: 'ホワイト' }], stock_type: 'purchase_for_order' }] });
+  check('土台の色: options の color から WHITE', JSON.stringify(baseColors(baseJson)) === '["WHITE"]');
+  const ob1 = ownColors({ baseRaw: baseJson, sku: 'BW61PS165R 100', name: 'シャツ ブラウン' });
+  check('土台の色: 土台が正（タイトルのブラウンに引っ張られない）', ob1.source === 'base' && JSON.stringify(ob1.colors) === '["WHITE"]');
+  // THOM BROWNE 件の形：土台の options の色（ホワイト）が正になる
+  const baseTb = JSON.stringify({ options: [{ type: 'color', value: 'ホワイト', master_id: 1 }], variants: [] });
+  const ob2 = ownColors({ baseRaw: baseTb, sku: 'MJC405E06455 100', name: 'THOM BROWNE シャツ' });
+  check('土台の色: THOM BROWNE 件は土台の WHITE', ob2.source === 'base' && JSON.stringify(ob2.colors) === '["WHITE"]');
+  // オブジェクトのまま・{product:{...}} の包みでも読める
+  check('土台の色: オブジェクトでも読める', JSON.stringify(baseColors(JSON.parse(baseJson))) === '["WHITE"]');
+  check('土台の色: product の包みでも読める', JSON.stringify(baseColors(JSON.stringify({ product: JSON.parse(baseJson) }))) === '["WHITE"]');
+  // options が無く variants だけに色がある形
+  const baseVarOnly = JSON.stringify({ variants: [{ options: [{ type: 'size', value: 'M' }, { type: 'color', value: 'ブラック' }] }] });
+  check('土台の色: variants の color から BLACK', JSON.stringify(baseColors(baseVarOnly)) === '["BLACK"]');
+  // 実レコードの他の色名（ベージュ・ブルー）
+  check('土台の色: ベージュ は BEIGE', JSON.stringify(baseColors(JSON.stringify({ options: [{ type: 'color', value: 'ベージュ', master_id: 5 }] }))) === '["BEIGE"]');
+  check('土台の色: ブルー は BLUE', JSON.stringify(baseColors(JSON.stringify({ options: [{ type: 'color', value: 'ブルー', master_id: 7 }] }))) === '["BLUE"]');
+  // 土台が読めない・色が無い時は null → ownColors はタイトルに落とす
+  check('土台の色: 壊れた JSON は null', baseColors('{壊れた') === null);
+  check('土台の色: 色の選択肢が無ければ null', baseColors(JSON.stringify({ options: [{ type: 'size', value: 'M' }] })) === null);
+  check('土台の色: 色の語として読めない値は null', baseColors(JSON.stringify({ options: [{ type: 'color', value: '0474' }] })) === null);
+  check('土台の色: 空・数値は null', baseColors('') === null && baseColors(null) === null && baseColors(42) === null);
+  const ob3 = ownColors({ baseRaw: '{壊れた', sku: 'ABC123', name: 'バッグ ブラウン' });
+  check('土台の色: 土台が壊れていればタイトル', ob3.source === 'title' && JSON.stringify(ob3.colors) === '["BROWN"]');
+  const ob4 = ownColors({ baseRaw: JSON.stringify({ options: [{ type: 'size', value: 'M' }] }), sku: 'ABC123', name: 'バッグ ブラウン' });
+  check('土台の色: 土台に色が無ければタイトル', ob4.source === 'title' && JSON.stringify(ob4.colors) === '["BROWN"]');
+  // 優先順位：土台が色の欄より先（両方ある時は土台）
+  const fieldBlack = '<html><body><script class="js-react-on-rails-component" data-component-name="ShippingMethods" data-dom-id="x" type="application/json">' +
+    JSON.stringify({ colorSizes: [{ color: { id: 2, name: 'ブラック', master_name: 'ブラック（黒）系', master_english_name: 'black' }, size: { name: 'M' } }] }) + '</script></body></html>';
+  const ob5 = ownColors({ baseRaw: baseJson, fieldHtml: fieldBlack, sku: 'ABC123', name: 'バッグ' });
+  check('土台の色: 土台と色の欄が両方あれば土台が正', ob5.source === 'base' && JSON.stringify(ob5.colors) === '["WHITE"]');
+  // 取得する形：土台に色があれば取得しない（fetchPage は呼ばれない）
+  let fetchCnt = 0;
+  const owb = await ownColorsWithFetch({ baseRaw: baseJson, sku: 'ABC123', name: 'バッグ ブラウン', itemUrl: 'https://www.buyma.com/item/1/',
+    fetchPage: async () => { fetchCnt++; return { st: 200, body: '' }; } });
+  check('土台の色（取得）: 土台があれば取得せず土台が正', owb.source === 'base' && JSON.stringify(owb.colors) === '["WHITE"]' && fetchCnt === 0 && owb.stop === 0);
 }
 
 console.log(ng ? `\n失敗 ${ng} 件` : '\n全部合格');

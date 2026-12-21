@@ -337,15 +337,48 @@ export function colorFieldColors(html) {
   return colors;
 }
 
+// 土台（webhook の最新レコードの完全JSON）から自分の商品の色を読む。
+// 実物確認（2026-12-21）: webhook の記録に colorSizes は入っていないが、
+// options の {type:'color', value, master_id} に、出品時に宣言した色が
+// そのまま入っている（実レコード6件で確認。例 value:'ホワイト' master_id:1、
+// 'ブラック' 2、'ベージュ' 5、'ブルー' 7）。自出品ページの色の欄（colorSizes）は
+// この options を BUYMA が表示用に展開した物で、出どころは同じ。
+// raw: JSON文字列かオブジェクト。{product:{...}} の包みも受ける。
+// 戻り値： 色（代表形）の配列。土台が無い・壊れている・色の選択肢が無い・
+// 色の語として読み取れなければ null（呼び出し側は次の出どころに落とす）。
+export function baseColors(raw) {
+  let o = raw;
+  if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch { return null; } }
+  if (!o || typeof o !== 'object') return null;
+  const p = (o.product && typeof o.product === 'object') ? o.product : o;
+  const vals = [];
+  const take = opts => { for (const x of Array.isArray(opts) ? opts : []) if (x && x.type === 'color' && typeof x.value === 'string' && x.value) vals.push(x.value); };
+  take(p.options);
+  if (!vals.length && Array.isArray(p.variants)) for (const v of p.variants) take(v && v.options);
+  if (!vals.length) return null;
+  const colors = [];
+  for (const w of colorWordsOf(vals.join(' '))) if (!colors.includes(w)) colors.push(w);
+  return colors.length ? colors : null;
+}
+
 // --- 自分の商品の色は、自出品ページの色の欄を正にする（2026-12-21 Claude決定） ---
 // 自分の商品の色をタイトル（品番＋商品名）から拾うと、ブランド名の色の語や
 // 商品名の言い回しに引っ張られる。THOM BROWNE の件（MJC405E06455 100）では
 // 手作業で自出品ページの色の欄（ホワイト系）を正として照らし直した。
-// その形の部品：自出品ページの色の欄（colorSizes）が取れる時はそれを正とし、
-// 取れない時だけタイトルから拾う。色の欄が色を返した時はタイトルの色とは
+// その形の部品：自分のデータ（土台→色の欄の順）に色があればそれを正とし、
+// 取れない時だけタイトルから拾う。正が色を返した時はタイトルの色とは
 // 混ぜない（正は1つに決める）。
-// 戻り値 { colors, source }: source は 'field'（色の欄）か 'title'（タイトル）。
-export function ownColors({ fieldHtml = null, sku = '', name = '' } = {}) {
+// 優先順位（2026-12-21 Claude決定・実物確認の上で組み込み）:
+//   1. baseRaw: webhook の土台（baseColors）。取得は増えない。
+//   2. fieldHtml: 自出品ページの色の欄（colorSizes）。
+//   3. タイトル（品番＋商品名）。
+// 戻り値 { colors, source }: source は 'base'（土台）か 'field'（色の欄）か
+// 'title'（タイトル）。
+export function ownColors({ baseRaw = null, fieldHtml = null, sku = '', name = '' } = {}) {
+  if (baseRaw) {
+    const bc = baseColors(baseRaw);
+    if (bc && bc.length) return { colors: bc, source: 'base' };
+  }
   if (fieldHtml) {
     const fc = colorFieldColors(fieldHtml);
     if (fc && fc.length) return { colors: fc, source: 'field' };
@@ -358,7 +391,12 @@ export function ownColors({ fieldHtml = null, sku = '', name = '' } = {}) {
 // 403/429 の時は { colors: null, source: 'field', stop } を返して呼び出し側の
 // 当日停止に乗せる（タイトルの色で誤魔化して先へ進まない）。
 // 取得失敗・欄なし・欄に色の語なしの時はタイトルに落とす（stop は 0）。
-export async function ownColorsWithFetch({ sku = '', name = '', itemUrl = '', fetchPage, pace } = {}) {
+// baseRaw（土台）に色があれば、取得せずにそれを正とする（取得は増やさない）。
+export async function ownColorsWithFetch({ baseRaw = null, sku = '', name = '', itemUrl = '', fetchPage, pace } = {}) {
+  if (baseRaw) {
+    const bc = baseColors(baseRaw);
+    if (bc && bc.length) return { colors: bc, source: 'base', stop: 0 };
+  }
   if (itemUrl && typeof fetchPage === 'function') {
     if (pace) await pace();
     let g = null;

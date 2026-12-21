@@ -17,7 +17,7 @@
 //   (人が状態タブの「停止」を「いいえ」に戻すまで)。
 // - 止まらずに対象を回り切った回があれば、連続停止日数は 0 に戻る。
 import fs from 'node:fs';
-import { recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldKept } from './form1.mjs';
+import { recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldKept, ownColors } from './form1.mjs';
 
 const SHEET = process.env.SHEET_ID;
 const MAX_MIN = Number(process.env.MAX_MIN || 50);
@@ -118,7 +118,7 @@ async function fetchOne(target) {
   const rc = await recheckForm1({ sku: target[1], pace: () => sleep(BASE_PACE_MS),
     check: f => get(`https://www.buyma.com/r/${encodeURIComponent(f)}/`),
     parse: async (b, f) => {
-      const oc = colorWordsOf(target[1]);
+      const oc = ownColors({ sku: target[1] }).colors;   // 自分の色は ownColors 経由（第2層対象の行は商品ID・土台を持たないためタイトル経路）
       const r1 = parse(b, f, target[3], oc);
       if (r1) return r1;
       // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）

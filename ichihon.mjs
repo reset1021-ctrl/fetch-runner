@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, mergeSearchResults, V2, colorFieldFallback, fetchBuymaPage } from './kakunin.mjs';
-import { recheckForm1, colorWordsOf } from './form1.mjs';
+import { recheckForm1, colorWordsOf, ownColors } from './form1.mjs';
 import { FORBIDDEN_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
 import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore, imageNgShop, orderCand, RECHECK_CAP } from './ichihon-logic.mjs';
@@ -204,7 +204,7 @@ async function main() {
   } catch (e) { say('売れ筋の逆引きは読めなかった（本体は続ける）：' + String(e && e.message || e).slice(0, 80)); }
   const likes = {}; for (const c of cur) { const b = N(c.brand).slice(0, 6); likes[b] = (likes[b] || 0) + c.view + c.wish * 10; }
   const want = []; const day = 864e5, stale = (k, d) => { const m = minOf.get(k); return !m || Date.now() - m.at > d * day; };
-  for (const c of cur) if (!c.state && (stale(N(c.sku), 1) || !v2(minOf.get(N(c.sku))))) want.push({ sku: c.sku, brand: c.brand, p: (v2(minOf.get(N(c.sku))) ? 1e9 : 2e9) + (c.now && c.cost && profitOf(c.now, c.cost) <= set.min ? 5e8 : 0) + c.wish * 10 + c.view });
+  for (const c of cur) if (!c.state && (stale(N(c.sku), 1) || !v2(minOf.get(N(c.sku))))) want.push({ sku: c.sku, brand: c.brand, raw: c.raw, p: (v2(minOf.get(N(c.sku))) ? 1e9 : 2e9) + (c.now && c.cost && profitOf(c.now, c.cost) <= set.min ? 5e8 : 0) + c.wish * 10 + c.view });   // raw は自分の色を土台（webhook）から読むため（ownColors。候補由来の want には無いのでタイトルに落ちる）
   for (const [k, x] of best) if (stale(k, 5)) want.push({ sku: x.sku, brand: x.brand, p: (hot.has(k) ? 1e6 : 0) + (likes[N(x.brand).slice(0, 6)] || 0) + (x.isNew ? 5 : 0) });
   let catWait = 0;   // カタログの候補も下の上位だけの確かめに入れ、先に見る
   // 候補の枠（2026-12-21に変更）：以前は「足りない数÷合格率」だけを点数の高い順に見ていた（12/17）。出品中の1日1周が先に枠を取り、残りの枠は候補を需要の点の高い順に全部見る。1回で終わらなければ次の回へつなぐ（chainMore）。利益が出ないと分かった物は、仕入れ値が下がって利益が出る形になった時だけ見直す
@@ -250,7 +250,7 @@ async function main() {
         const rc = await recheckForm1({ sku: w.sku, pace: () => sleep(2500),
           check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
           parse: async (b, f) => {
-            const oc = colorWordsOf(w.sku + ' ' + (w.name || ''));
+            const oc = ownColors({ baseRaw: w.raw, sku: w.sku, name: w.name }).colors;   // 自分の色は土台（webhook の options の色）を正とし、無い時だけタイトル（2026-12-21）
             const r1 = buymaSearch(b, f, w.brand, oc);
             if (r1) return r1;
             // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）
@@ -334,7 +334,7 @@ async function main() {
       const rc = await recheckForm1({ sku: c.sku, pace: () => sleep(2500),
         check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
         parse: async (b2, f) => {
-          const oc = colorWordsOf(c.sku + ' ' + (c.name || ''));
+          const oc = ownColors({ baseRaw: c.raw, sku: c.sku, name: c.name }).colors;   // 自分の色は土台（webhook の options の色）を正とし、無い時だけタイトル（2026-12-21）
           const r1 = buymaSearch(b2, f, c.brand, oc);
           if (r1) return r1;
           // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）
