@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, V2 } from './kakunin.mjs';
+import { recheckForm1 } from './form1.mjs';
 import { FORBIDDEN_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
 import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore, imageNgShop, orderCand, RECHECK_CAP } from './ichihon-logic.mjs';
@@ -239,7 +240,18 @@ async function main() {
     }
     let r, body = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(w.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); r = x.status; body = r === 200 ? await x.text() : ''; } catch { r = 'err'; }
     st[r] = (st[r] || 0) + 1; if (r === 403 || r === 429) { stopWhy = `BUYMAが${r}を返したので止めた`; break; }
-    if (r === 200 || r === 404) { err = 0; const m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 }; const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst(), m.near]; buf.push(row); put(row); n++; }
+    if (r === 200 || r === 404) { err = 0; let m = r === 200 ? buymaSearch(body, w.sku, w.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 };
+      // 元の形で競合なしなら、形①（色番号などを外した形）でも確かめてから記録する（2026-12-21。抜き出し検証で半数に競合がいた）
+      if (!m.cnt) {
+        const rc = await recheckForm1({ sku: w.sku, pace: () => sleep(2500),
+          check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
+          parse: (b, f) => buymaSearch(b, f, w.brand) });
+        if (rc.kind === 'stop') { stopWhy = `BUYMAが${rc.st}を返したので止めた`; break; }
+        if (rc.kind === 'found') { m = rc.result; st['形①で発見'] = (st['形①で発見'] || 0) + 1; }
+        else if (rc.kind === 'unknown') { st['形①で確かめられず'] = (st['形①で確かめられず'] || 0) + 1; m = null;
+          if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; } await sleep(Math.min(90000, err * 15000)); }
+      }
+      if (m) { const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst(), m.near]; buf.push(row); put(row); n++; } }
     else if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; } else await sleep(Math.min(90000, err * 15000));   // 混んでいる（503）時は、待つ時間を延ばしながら続ける。すぐ止めると次の回の読み込みに4分かかる
     if (buf.length >= 50) await flush(); await sleep(2500);
   }
@@ -299,7 +311,17 @@ async function main() {
   const fresh = async (c, kind) => { const k = N(c.sku), m = minOf.get(k); if (!m || c.red || Date.now() - m.at < day || rstop) return rstop && m && Date.now() - m.at >= day ? false : true;
     let s = 0, b = ''; try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(c.sku)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); s = x.status; b = s === 200 ? await x.text() : ''; } catch { } await sleep(2500);
     if (s === 403 || s === 429) { rstop = true; return false; } if (s !== 200 && s !== 404) { rs.ng++; return false; } rs.seen++;
-    const q = s === 200 ? buymaSearch(b, c.sku, c.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 }, row = [k, c.sku, q.min, q.cnt, q.shop, Date.now(), jst(), q.near]; buf.push(row); put(row);
+    let q = s === 200 ? buymaSearch(b, c.sku, c.brand) : { min: '', cnt: 0, shop: '応答404', near: V2 };
+    // 元の形で競合なしなら、形①でも確かめてから記録する（2026-12-21）。形①で確かめられなければ、記録せず送らない
+    if (!q.cnt) {
+      const rc = await recheckForm1({ sku: c.sku, pace: () => sleep(2500),
+        check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
+        parse: (b2, f) => buymaSearch(b2, f, c.brand) });
+      if (rc.kind === 'stop') { rstop = true; return false; }
+      if (rc.kind === 'unknown') { rs.ng++; return false; }
+      if (rc.kind === 'found') q = rc.result;
+    }
+    const row = [k, c.sku, q.min, q.cnt, q.shop, Date.now(), jst(), q.near]; buf.push(row); put(row);
     const j = judge(c.cost, minOf.get(k), set, kind === '新規' || !c.pub ? multOf(c.sku) : 1.2); if (j.no) { rs.drop++; return false; } if (j.price === c.price) rs.same++; else { rs.moved++; c.price = j.price; c.profit = j.profit; } return kind === '新規' || c.price !== c.now || !!c.fix; };
   let halt = '', rest = 0; if (LIVE) { const z = await sendPlan({ fresh, P, cap: cap - wait, mode: LIVE, read, append, replaceAll, OUT, RAW, say, left, jst }); halt = z && z.halt || ''; rest = z && z.rest || 0; await flush(); say(`出す直前の見直し ${rs.seen}件（変わらず ${rs.same}・値段を直した ${rs.moved}・利益が出ないので送らない ${rs.drop}・読めず送らない ${rs.ng}）`); }
   const leftWant = want.reduce((a, w) => a + (asked.has(w.id ? '#' + w.id : N(w.sku)) ? 0 : 1), 0); const more = chainMore({ live: LIVE, halt, waitCand, waitCur, rest, stopWhy, leftWant }); say(`確認の残り ${leftWant}件・次の回へつなぐ ${more}`); if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `more=${more}\n`);

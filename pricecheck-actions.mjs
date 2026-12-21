@@ -17,6 +17,7 @@
 //   (人が状態タブの「停止」を「いいえ」に戻すまで)。
 // - 止まらずに対象を回り切った回があれば、連続停止日数は 0 に戻る。
 import fs from 'node:fs';
+import { recheckForm1 } from './form1.mjs';
 
 const SHEET = process.env.SHEET_ID;
 const MAX_MIN = Number(process.env.MAX_MIN || 50);
@@ -93,7 +94,16 @@ async function fetchOne(target) {
     return { st: s.status, r: { min: s.min ?? '', cnt: s.cnt ?? 0, shop: s.shop ?? '' } };
   }
   const g = await get(`https://www.buyma.com/r/${encodeURIComponent(target[1])}/`);
-  return { st: g.st, r: g.st === 200 ? parse(g.body, target[1], target[3]) : { min: '', cnt: 0, shop: '' } };
+  const r0 = g.st === 200 ? parse(g.body, target[1], target[3]) : { min: '', cnt: 0, shop: '' };
+  // 元の形で競合なし（404、または200で0件）なら、形①（色番号などを外した形）でも確かめてから「競合なし」とする（2026-12-21。検証で半数に競合がいた）
+  if (!(g.st === 404 || (g.st === 200 && !r0.cnt))) return { st: g.st, r: r0 };
+  const rc = await recheckForm1({ sku: target[1], pace: () => sleep(BASE_PACE_MS),
+    check: f => get(`https://www.buyma.com/r/${encodeURIComponent(f)}/`),
+    parse: (b, f) => parse(b, f, target[3]) });
+  if (rc.kind === 'found') return { st: g.st, r: rc.result };
+  if (rc.kind === 'stop') return { st: rc.st, r: r0 };
+  if (rc.kind === 'unknown') return { st: 'f1unknown', r: r0 };   // 本体は 200/404 以外を結果に書かないので、記録されず次回に確かめ直す
+  return { st: g.st, r: r0 };
 }
 
 // ===== 本体 =====
