@@ -3,8 +3,8 @@
 // 背景：元の形で「競合なし（404／検索0件）」だった物の半数が形①では競合がいた
 // （抜き出し検証2回・各10件中5件）。形①の生成規則は検証スクリプトの正本と同一であること、
 // 確かめ直しの分岐（見つけた／なし／作れない／確かめられなかった／停止）が仕様どおりであることを確かめる。
-import { form1Of, recheckForm1, colorWordsOf, colorKept } from './form1.mjs';
-import { buymaSearch } from './kakunin.mjs';
+import { form1Of, recheckForm1, colorWordsOf, colorKept, unionRivals } from './form1.mjs';
+import { buymaSearch, mergeSearchResults } from './kakunin.mjs';
 
 let ng = 0;
 const check = (name, ok) => { console.log((ok ? 'ok  ' : 'NG  ') + name); if (!ok) ng++; };
@@ -173,6 +173,84 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   const rc2 = await recheckForm1({ sku: 'M4265VC BROWN', check: async () => ({ st: 200, body: page }),
     parse: (b, f) => buymaSearch(b, f, 'Antonioli', origColors) });
   check('color×recheck: 色が合う競合は found で最安130,000円', rc2.kind === 'found' && rc2.result.min === 130000);
+}
+
+// --- 色の対応表：同じ色の別の書き方は同じ色とみなす（2026-12-21 Claude決定） ---
+{
+  const cases = [
+    ['NERO', 'BLACK'], ['NOIR', 'BLACK'], ['BIANCO', 'WHITE'], ['BLANC', 'WHITE'],
+    ['ROSSO', 'RED'], ['ROUGE', 'RED'], ['ROJO', 'RED'], ['BLEU', 'BLUE'], ['AZUL', 'BLUE'],
+    ['VERDE', 'GREEN'], ['MARRONE', 'BROWN'], ['MARRON', 'BROWN'], ['GRIGIO', 'GRAY'], ['GRIS', 'GRAY'],
+    ['ROSA', 'PINK'], ['ROSE', 'PINK'], ['GIALLO', 'YELLOW'], ['ARANCIONE', 'ORANGE'],
+    ['VIOLA', 'PURPLE'], ['ARGENTO', 'SILVER'], ['ORO', 'GOLD'], ['AVORIO', 'IVORY'],
+    ['BORDEAUX', 'BURGUNDY'], ['CAMMELLO', 'CAMEL'], ['ANTRACITE', 'CHARCOAL'],
+  ];
+  for (const [w, canon] of cases)
+    check(`対応表: ${w} → ${canon}`, JSON.stringify(colorWordsOf('バッグ ' + w)) === `["${canon}"]`);
+  check('対応表: Nero e latte は BLACK を含む', colorWordsOf('RP01F6316KP1 0911 Nero e latte').includes('BLACK'));
+  const kept = colorKept([{ t: 'バッグ NERO' }, { t: 'バッグ ROSSO' }, { t: 'バッグ ブラック' }], colorWordsOf('バッグ ブラック'), e => e.t);
+  check('対応表: NERO と ブラック は同じ色として残る', kept.length === 2 && kept[0].t === 'バッグ NERO' && kept[1].t === 'バッグ ブラック');
+}
+
+// --- 近いだけの色は合わない：修飾語つきの色は、付いていない色と別の色（2026-12-21 Claude決定） ---
+{
+  check('色合い: ダークブラウン は BROWN でなく DARK:BROWN', JSON.stringify(colorWordsOf('ダークブラウン')) === '["DARK:BROWN"]');
+  check('色合い: DARK BROWN も DARK:BROWN', JSON.stringify(colorWordsOf('DARK BROWN')) === '["DARK:BROWN"]');
+  check('色合い: オフホワイト は WHITE でなく OFF:WHITE', JSON.stringify(colorWordsOf('オフホワイト')) === '["OFF:WHITE"]');
+  check('色合い: ホワイト は WHITE のまま', JSON.stringify(colorWordsOf('ホワイト')) === '["WHITE"]');
+  check('色合い: ブラウン は BROWN のまま', JSON.stringify(colorWordsOf('ブラウン')) === '["BROWN"]');
+  const kept = colorKept([{ t: 'バッグ ダークブラウン' }, { t: 'バッグ ブラウン' }], colorWordsOf('バッグ ブラウン'), e => e.t);
+  check('色合い: 元がブラウンならダークブラウンは残らない', kept.length === 1 && kept[0].t === 'バッグ ブラウン');
+  const kept2 = colorKept([{ t: 'バッグ ダークブラウン' }, { t: 'バッグ ブラウン' }], colorWordsOf('バッグ ダークブラウン'), e => e.t);
+  check('色合い: 元がダークブラウンならダークブラウンだけ残る', kept2.length === 1 && kept2[0].t === 'バッグ ダークブラウン');
+  // 留保2件の形（first79-recheck2）: コード違い・色名近似は同色と数えない
+  const orig9 = colorWordsOf('RR01F2279UC 11 BIANCO ミルクホワイト');
+  const kept9 = colorKept([{ t: 'RR01F2279 UC 51 オフホワイト アイボリー ミルクウォッシュ' }], orig9, e => e.t);
+  check('色合い: #9の形（オフホワイト・ミルクウォッシュ）はミルクホワイトと合わない', kept9.length === 0);
+  const orig2 = colorWordsOf('RP01F6316KP1 0911 NERO');
+  const kept2b = colorKept([{ t: 'RP01F6316KP109' }], orig2, e => e.t);
+  check('色合い: #2の形（色の語なし・コード違い）は同色と数えない', kept2b.length === 0);
+}
+
+// --- 色の対応表×buymaSearch：イタリア語表記の元の商品に、日本語表記の競合が当たる ---
+{
+  const li = (price, name, shop) => `<li class="product x"><div class="product_img" price="${price}" syo_name="${name}" brand_name="Antonioli"></div>` +
+    `<span class="product_Buyer"><a href="/buyer/999.html">${shop}</a></span></li>`;
+  const page = '<ul>' + li(75815, 'C.P. Company COPT115F3064 ブラック', 'BRING') + li(70000, 'C.P. Company COPT115F3064 ブラウン', 'OTHERSHOP') + '</ul>';
+  const r = buymaSearch(page, 'COPT115F3064', 'Antonioli', colorWordsOf('COPT115F3064 NERO'));
+  check('対応表×buymaSearch: NERO の商品にブラックの競合だけが当たる', r && r.min === 75815 && r.cnt === 1);
+}
+
+// --- unionRivals：元の形と形①の競合を重ねずに合わせ、一番安い物を取る ---
+{
+  const key = e => 'id:' + e.id, price = e => e.p;
+  const u = unionRivals([{ p: 130000, id: 'x' }, { p: 140000, id: 'y' }], [{ p: 120000, id: 'z' }, { p: 130000, id: 'x' }], key, price);
+  check('union: 重なった出品は1件に数える', u.cnt === 3 && u.list.length === 3);
+  check('union: 一番安い物は両方の中から', u.min === 120000 && u.cheapest.id === 'z');
+  const e = unionRivals([], [], key, price);
+  check('union: 両方空なら空', e.cnt === 0 && e.min === null && e.cheapest === null);
+  const o = unionRivals([{ p: 5000, id: 'a' }], [], key, price);
+  check('union: 片方だけでも動く', o.cnt === 1 && o.min === 5000);
+}
+
+// --- 他店ありの物の合わせ方（呼び出し側の規則変更を、実物の部品で再現） ---
+{
+  const li = (price, name, shop) => `<li class="product x"><div class="product_img" price="${price}" syo_name="${name}" brand_name="Antonioli"></div>` +
+    `<span class="product_Buyer"><a href="/buyer/999.html">${shop}</a></span></li>`;
+  // 元の形（M4265VC BROWN）ではブラウンの130,000円が1件見えている
+  const origPage = '<ul>' + li(130000, 'Rick Owens M4265VC BROWN レザーバッグ', 'SHOPA') + '</ul>';
+  const orig = buymaSearch(origPage, 'M4265VC BROWN', 'Antonioli');
+  check('他店あり: 元の形の結果が取れる', orig.cnt === 1 && orig.min === 130000);
+  // 形①（M4265VC）では、色が合うブラウンの120,000円と、色違いのブラック59,122円が出る
+  const f1Page = '<ul>' + li(120000, 'Rick Owens M4265VC レザーバッグ ブラウン', 'SHOPB') + li(59122, 'Rick Owens M4265VC レザーバッグ ブラック', 'GUHADA') + '</ul>';
+  const rc = await recheckForm1({ sku: 'M4265VC BROWN', check: async () => ({ st: 200, body: f1Page }),
+    parse: (b, f) => buymaSearch(b, f, 'Antonioli', colorWordsOf('M4265VC BROWN')) });
+  check('他店あり: 形①で色が合う競合が見つかる', rc.kind === 'found' && rc.result.min === 120000);
+  const merged = mergeSearchResults(orig, rc.result);
+  check('他店あり: 最安は両方の中で一番安い120,000円・件数は重ねず2件', merged.min === 120000 && merged.cnt === 2 && merged.shop === 'SHOPB');
+  // 形①が作れない品番でも、元の形で見えた競合は残す（呼び出し側は rc.kind が found 以外なら元の結果を使う）
+  const rc2 = await recheckForm1({ sku: 'ABCDEFGH', check: async () => ({ st: 200, body: f1Page }), parse: (b, f) => buymaSearch(b, f, 'Antonioli') });
+  check('他店あり: 形①が作れない → unmakable（元の結果を残す側）', rc2.kind === 'unmakable');
 }
 
 console.log(ng ? `\n失敗 ${ng} 件` : '\n全部合格');

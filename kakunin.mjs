@@ -5,7 +5,7 @@
 // 原価などの中身は記録（ログ）に出さない（公開リポジトリのため）。件数だけ出す。
 import { append, readRange } from './sheets.mjs';
 import { decide, N } from './send-queue.mjs';
-import { recheckForm1, colorWordsOf, colorKept } from './form1.mjs';
+import { recheckForm1, colorWordsOf, colorKept, unionRivals } from './form1.mjs';
 const MY_BUYER = '12885206';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -48,7 +48,14 @@ export function buymaSearch(html, code, brand, origColors) {
     }
   }
   xs.sort((a, b) => a.p - b.p);
-  return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop, same: xs[0].same, near: V2 } : { min: '', cnt: 0, shop: '', same: { ok: false, reason: '競合なし' }, near: V2 };
+  return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop, same: xs[0].same, near: V2, list: xs } : { min: '', cnt: 0, shop: '', same: { ok: false, reason: '競合なし' }, near: V2, list: [] };
+}
+// 元の形の結果と、形①で色が合った競合の結果を合わせる（同じ出品は重ねて数えず、
+// 両方の中で一番安い物を最安とする。2026-12-21 Claude検証の規則変更）
+export function mergeSearchResults(r, f1r) {
+  const u = unionRivals(r.list || [], f1r.list || [], x => (x.nm || '') + '|' + (x.shop || '') + '|' + x.p, x => x.p);
+  if (!u.cheapest) return r;
+  return { min: u.min, cnt: u.cnt, shop: u.cheapest.shop, same: u.cheapest.same, near: V2, list: u.list };
 }
 export async function kakunin(RAW, say, leftMs) {
   const q0 = await readRange(RAW, "'最安_キュー'!A2:J");
@@ -69,7 +76,7 @@ export async function kakunin(RAW, say, leftMs) {
     .map(r => String(r[1])).filter(c => { const k = N(c); if (!k || seen.has(k) || recent.has(k)) return false; seen.add(k); return true; });
   say(`最安確認：先頭の周期 ${cyc}・キュー ${q.length}行・対象一覧 ${targets.size}件・既存 ${existing.size}件 → この回の候補 ${codes.length}件`);
   const st = {}; let buf = [], sq = [], done = 0, added = 0, why = '対象を回り切った', consErr = 0; const queued = new Set();
-  const f1 = { found: 0, none: 0, unknown: 0 };   // 形①での確かめ直しの内訳
+  const f1 = { found: 0, none: 0, unknown: 0, merged: 0 };   // 形①での確かめ直しの内訳
   const flush = async () => {
     if (buf.length) { await append(RAW, '最安_結果', RH, buf); buf = []; }
     if (sq.length) { await append(RAW, '最安_送信待ち', null, sq); sq = []; }
@@ -84,16 +91,24 @@ export async function kakunin(RAW, say, leftMs) {
     const qr = qrow.get(N(c));
     const t = targets.get(N(c)) || (qr ? { store: qr[2], sku: c, brand: qr[3], name: qr[4], url: qr[5] } : null);
     let r = g.st === 200 ? buymaSearch(g.body, c, t && t.brand) : null;
-    // 元の形で競合なし（200で0件、または404）なら、形①（色番号などを外した形）でも確かめてから「競合なし」と記録する。
-    // 形①で見つかればその結果を採用し、形①の取得が失敗したら記録しない（次周期に確かめ直す）。2026-12-21 検証で半数に競合がいた
-    if (g.st === 404 || (r && !r.cnt)) {
+    // 形①（色番号などを外した形）でも確かめる。元の形で競合なし（200で0件、または404）なら
+    // 形①の結果で「競合なし」を確定し、形①の取得が失敗したら記録しない（次周期に確かめ直す）。
+    // 元の形で競合がいた物は、形①で色が合う競合が見つかれば両方の中で一番安い物を最安にし、
+    // 形①が作れない・取れなくても元の形の結果をそのまま残す（見えた競合を捨てない）。
+    // 2026-12-21 検証で半数に競合がいた／同日 Claude検証の規則変更
+    if (g.st === 404 || r) {
+      const hadRivals = !!(r && r.cnt);
       const rc = await recheckForm1({ sku: c, pace: () => sleep(2500),
         check: f => get(`https://www.buyma.com/r/${encodeURIComponent(f)}/`),
         parse: (b, f) => buymaSearch(b, f, t && t.brand, colorWordsOf(c + ' ' + (t && t.name || ''))) });
       if (rc.kind === 'stop') { why = `BUYMA が ${rc.st} → 止めた（迂回しない）`; break; }
-      if (rc.kind === 'unknown') { f1.unknown++; await sleep(2500); continue; }
-      if (rc.kind === 'found') { f1.found++; r = rc.result; }
-      else if (rc.kind === 'none') f1.none++;
+      if (hadRivals) {
+        if (rc.kind === 'found') { f1.merged++; r = mergeSearchResults(r, rc.result); }
+      } else {
+        if (rc.kind === 'unknown') { f1.unknown++; await sleep(2500); continue; }
+        if (rc.kind === 'found') { f1.found++; r = rc.result; }
+        else if (rc.kind === 'none') f1.none++;
+      }
     }
     if (r) {
       buf.push([N(c), c, r.min, r.cnt, r.shop, Date.now(), jst()]); done++;
@@ -104,5 +119,5 @@ export async function kakunin(RAW, say, leftMs) {
     await sleep(2500);
   }
   await flush();
-  say(`最安確認：確かめた ${done}件・送信待ちへ ${added}件（応答の番号別 ${JSON.stringify(st)}）／形①の確かめ直し：見つけた ${f1.found}件・なし ${f1.none}件・確かめられず記録しなかった ${f1.unknown}件／${why}`);
+  say(`最安確認：確かめた ${done}件・送信待ちへ ${added}件（応答の番号別 ${JSON.stringify(st)}）／形①の確かめ直し：見つけた ${f1.found}件・なし ${f1.none}件・確かめられず記録しなかった ${f1.unknown}件・元の競合と合わせて最安を取り直した ${f1.merged}件／${why}`);
 }

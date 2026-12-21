@@ -20,6 +20,17 @@
 //   （2026-12-21 Claude指示。例: 計画121,790円に対し形①の最安59,122円＝同じ商品とは考えにくい）。
 //   色の照合は colorWordsOf / colorKept を使い、解析側（parse）が競合0件でなく
 //   「色が合う物なし」の時に null を返すことで recheckForm1 の unknown に合流させる。
+// - 色の対応表（2026-12-21 Claude決定）: 同じ色の別の書き方（BLACK・ブラック・NERO など）は
+//   対応表で同じ色とみなす。近いだけの色（ブラウンとダークブラウン、色番号が違う物）は
+//   合わないとし「確かめられなかった」に倒す。迷う物は送らない側に倒す。
+//   実装: COLOR_CANON にイタリア語・フランス語などの書き方を同じ代表形へ寄せ、
+//   修飾語（ダーク・ライト・オフ等）が付いた色は colorWordsOf が「DARK:BROWN」のような
+//   別の印で返し、付いていない色とは合わないようにする。
+// - 元の形で競合がいた物も形①で確かめる（2026-12-21 Claude検証の規則変更）:
+//   形①で色が合う競合が見つかれば、元の形と形①の両方の中で一番安い物をその物の最安とする
+//   （呼び出し側が unionRivals で合わせる）。元の形で競合がいた物は、形①が作れない・
+//   取得できない・色が合う競合が無い場合でも、元の形の結果をそのまま残す
+//   （本当に見えた競合を捨てないため）。unknown に倒すのは元の形で競合が無かった物だけ。
 
 const N = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
@@ -63,39 +74,66 @@ export function form1Of(sku) {
   return { f: null, rule: '形①を作れない' };
 }
 
-// 色の語（英語・日本語）。表記ゆれは代表形に寄せる。部分一致で拾う
+// 色の語（英語・日本語・イタリア語・フランス語など）。同じ色の別の書き方は代表形に寄せる
+// （色の対応表。2026-12-21 Claude決定）。部分一致で拾う
 // （品番やタイトルは語が連結していることが多いため）。
+// 入れなかった書き方: BLU（BLUSH等に当たる）・VERT（CONVERT等に当たる）・ROT（PROTEIN等に当たる）・
+// OR（短すぎて無関係の語に当たる）は、誤って別の色と数える危険が大きいため対応表に入れていない。
 const COLOR_CANON = [
-  ['BLACK', ['BLACK', 'ブラック', '黒']],
-  ['WHITE', ['WHITE', 'ホワイト', '白']],
-  ['RED', ['RED', 'レッド', '赤']],
-  ['BLUE', ['BLUE', 'ブルー', '青']],
+  ['BLACK', ['BLACK', 'ブラック', '黒', 'NERO', 'NOIR', 'NEGRO', 'SCHWARZ']],
+  ['WHITE', ['WHITE', 'ホワイト', '白', 'BIANCO', 'BLANC', 'BRANCO']],
+  ['RED', ['RED', 'レッド', '赤', 'ROSSO', 'ROUGE', 'ROJO']],
+  ['BLUE', ['BLUE', 'ブルー', '青', 'BLEU', 'BLAU', 'AZUL']],
   ['NAVY', ['NAVY', 'ネイビー', '紺']],
-  ['GREEN', ['GREEN', 'グリーン', '緑']],
-  ['BROWN', ['BROWN', 'ブラウン', '茶']],
+  ['GREEN', ['GREEN', 'グリーン', '緑', 'VERDE']],
+  ['BROWN', ['BROWN', 'ブラウン', '茶', 'MARRONE', 'MARRON', 'BRAUN', 'CASTANHO']],
   ['BEIGE', ['BEIGE', 'ベージュ']],
-  ['GRAY', ['GRAY', 'GREY', 'グレー']],
-  ['PINK', ['PINK', 'ピンク']],
-  ['YELLOW', ['YELLOW', 'イエロー', '黄']],
-  ['ORANGE', ['ORANGE', 'オレンジ']],
-  ['PURPLE', ['PURPLE', 'パープル', '紫']],
-  ['SILVER', ['SILVER', 'シルバー', '銀']],
-  ['GOLD', ['GOLD', 'ゴールド', '金']],
-  ['IVORY', ['IVORY', 'アイボリー']],
-  ['CREAM', ['CREAM', 'クリーム']],
-  ['KHAKI', ['KHAKI', 'カーキ']],
-  ['CHARCOAL', ['CHARCOAL', 'チャコール']],
-  ['BURGUNDY', ['BURGUNDY', 'バーガンディ', 'ボルドー', 'ワインレッド']],
-  ['CAMEL', ['CAMEL', 'キャメル']],
-  ['MULTICOLOR', ['MULTICOLOR', 'マルチカラー', 'マルチ']],
+  ['GRAY', ['GRAY', 'GREY', 'グレー', 'GRIGIO', 'GRIS', 'GRAU', 'CINZA']],
+  ['PINK', ['PINK', 'ピンク', 'ROSA', 'ROSE']],
+  ['YELLOW', ['YELLOW', 'イエロー', '黄', 'GIALLO', 'JAUNE', 'GELB', 'AMARILLO', 'AMARELO']],
+  ['ORANGE', ['ORANGE', 'オレンジ', 'ARANCIONE', 'NARANJA', 'LARANJA']],
+  ['PURPLE', ['PURPLE', 'パープル', '紫', 'VIOLA', 'VIOLET', 'LILA', 'ROXO']],
+  ['SILVER', ['SILVER', 'シルバー', '銀', 'ARGENTO', 'ARGENT', 'PLATA', 'PRATA']],
+  ['GOLD', ['GOLD', 'ゴールド', '金', 'ORO', 'OURO', 'DORADO']],
+  ['IVORY', ['IVORY', 'アイボリー', 'AVORIO', 'IVOIRE']],
+  ['CREAM', ['CREAM', 'クリーム', 'CREMA']],
+  ['KHAKI', ['KHAKI', 'カーキ', 'KAKI']],
+  ['CHARCOAL', ['CHARCOAL', 'チャコール', 'ANTRACITE', 'ANTHRACITE']],
+  ['BURGUNDY', ['BURGUNDY', 'バーガンディ', 'ボルドー', 'ワインレッド', 'BORDEAUX', 'BORDO']],
+  ['CAMEL', ['CAMEL', 'キャメル', 'CAMMELLO']],
+  ['MULTICOLOR', ['MULTICOLOR', 'マルチカラー', 'マルチ', 'MULTICOLORE']],
+];
+
+// 修飾語（ダーク・ライト等）が付いた色は、付いていない色とは別の色として扱う
+// （近いだけの色は合わない、という上の決定）。修飾語＋色の語が見つかったら
+// 「DARK:BROWN」のような印で返し、その範囲は伏せて修飾語なしの色としては拾わない
+// （ダークブラウンの中の「ブラウン」を拾ってしまうと、近いだけの色が合ってしまうため）。
+const MODIFIERS = [
+  ['DARK', ['ダーク', 'DARK']],
+  ['LIGHT', ['ライト', 'LIGHT']],
+  ['DEEP', ['ディープ', 'DEEP']],
+  ['PALE', ['ペール', 'PALE']],
+  ['OFF', ['オフ', 'OFF']],
 ];
 
 // テキスト（品番・商品名・競合のタイトル）から色の語を拾い、代表形の配列で返す
 export function colorWordsOf(text) {
-  const s = String(text || ''), up = s.toUpperCase(), found = [];
+  const s = String(text || ''), up = s.toUpperCase();
+  const aS = s.split(''), aU = up.split(''), spans = [], qualified = [];
+  const findAll = (hay, pat) => { const out = []; let i = 0; for (;;) { const j = hay.indexOf(pat, i); if (j < 0) return out; out.push([j, pat.length]); i = j + 1; } };
+  for (const [mod, mwords] of MODIFIERS)
+    for (const [canon, words] of COLOR_CANON)
+      for (const w of words)
+        for (const mw of mwords)
+          for (const pat of [mw + w, mw + ' ' + w]) {
+            const hits = [...findAll(s, pat), ...findAll(up, pat.toUpperCase())];
+            if (hits.length) { qualified.push(mod + ':' + canon); for (const h of hits) spans.push(h); }
+          }
+  for (const [j, len] of spans) for (let k = j; k < j + len && k < aS.length; k++) { aS[k] = '\u0001'; aU[k] = '\u0001'; }
+  const mS = aS.join(''), mU = aU.join(''), found = [];
   for (const [canon, words] of COLOR_CANON)
-    if (words.some(w => up.includes(w) || s.includes(w))) found.push(canon);
-  return found;
+    if (words.some(w => mU.includes(w) || mS.includes(w))) found.push(canon);
+  return [...found, ...new Set(qualified)];
 }
 
 // 競合の一覧から、色が元の商品（origColors）と合う物だけを残す。
@@ -103,6 +141,19 @@ export function colorWordsOf(text) {
 export function colorKept(entries, origColors, textOf) {
   if (!entries.length) return [];
   return entries.filter(e => colorWordsOf(textOf(e)).some(c => origColors.includes(c)));
+}
+
+// 元の形の競合と、形①で色が合った競合を1つの一覧にまとめる（同じ出品は重ねて数えない）。
+// 元の形で競合がいた物も形①で確かめる規則変更（2026-12-21）で、両方の中で一番安い物を
+// その物の最安とするための部品。keyOf(entry) は同じ出品に同じ値を返す関数、
+// priceOf(entry) は値段を返す関数。戻り値: { list, cnt, min, cheapest }（空なら min・cheapest は null）
+export function unionRivals(a, b, keyOf, priceOf) {
+  const seen = new Map();
+  for (const e of [...(a || []), ...(b || [])]) { const k = keyOf(e); if (!seen.has(k)) seen.set(k, e); }
+  const list = [...seen.values()];
+  let cheapest = null;
+  for (const e of list) if (cheapest === null || priceOf(e) < priceOf(cheapest)) cheapest = e;
+  return { list, cnt: list.length, min: cheapest ? priceOf(cheapest) : null, cheapest };
 }
 
 // 形①で確かめ直す。

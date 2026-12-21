@@ -17,7 +17,7 @@
 //   (人が状態タブの「停止」を「いいえ」に戻すまで)。
 // - 止まらずに対象を回り切った回があれば、連続停止日数は 0 に戻る。
 import fs from 'node:fs';
-import { recheckForm1, colorWordsOf, colorKept } from './form1.mjs';
+import { recheckForm1, colorWordsOf, colorKept, unionRivals } from './form1.mjs';
 
 const SHEET = process.env.SHEET_ID;
 const MAX_MIN = Number(process.env.MAX_MIN || 50);
@@ -93,7 +93,14 @@ function parse(html, code, brand, origColors) {
     prices.length = 0; prices.push(...kept);
   }
   prices.sort((a, b) => a.p - b.p);
-  return prices.length ? { min: prices[0].p, cnt: prices.length, shop: prices[0].shop } : { min: '', cnt: 0, shop: '' };
+  return prices.length ? { min: prices[0].p, cnt: prices.length, shop: prices[0].shop, list: prices } : { min: '', cnt: 0, shop: '', list: [] };
+}
+// 元の形の結果と、形①で色が合った競合の結果を合わせる（同じ出品は重ねて数えず、
+// 両方の中で一番安い物を最安とする。2026-12-21 Claude検証の規則変更）
+function mergeParse(r0, f1r) {
+  const u = unionRivals(r0.list || [], f1r.list || [], x => (x.shop || '') + '|' + x.p + '|' + (x.txt || ''), x => x.p);
+  if (!u.cheapest) return r0;
+  return { min: u.min, cnt: u.cnt, shop: u.cheapest.shop, list: u.list };
 }
 async function fetchOne(target) {
   if (STUB) {
@@ -101,14 +108,21 @@ async function fetchOne(target) {
     return { st: s.status, r: { min: s.min ?? '', cnt: s.cnt ?? 0, shop: s.shop ?? '' } };
   }
   const g = await get(`https://www.buyma.com/r/${encodeURIComponent(target[1])}/`);
-  const r0 = g.st === 200 ? parse(g.body, target[1], target[3]) : { min: '', cnt: 0, shop: '' };
-  // 元の形で競合なし（404、または200で0件）なら、形①（色番号などを外した形）でも確かめてから「競合なし」とする（2026-12-21。検証で半数に競合がいた）
-  if (!(g.st === 404 || (g.st === 200 && !r0.cnt))) return { st: g.st, r: r0 };
+  const r0 = g.st === 200 ? parse(g.body, target[1], target[3]) : { min: '', cnt: 0, shop: '', list: [] };
+  // 形①（色番号などを外した形）でも確かめる。元の形で競合なし（404、または200で0件）なら
+  // 形①の結果で「競合なし」を確定する。元の形で競合がいた物は、形①で色が合う競合が
+  // 見つかれば両方の中で一番安い物を最安にし、形①が作れない・取れなくても元の形の
+  // 結果をそのまま残す（見えた競合を捨てない）。2026-12-21 検証で半数に競合がいた／同日 Claude検証の規則変更
+  if (!(g.st === 404 || g.st === 200)) return { st: g.st, r: r0 };
   const rc = await recheckForm1({ sku: target[1], pace: () => sleep(BASE_PACE_MS),
     check: f => get(`https://www.buyma.com/r/${encodeURIComponent(f)}/`),
     parse: (b, f) => parse(b, f, target[3], colorWordsOf(target[1])) });
-  if (rc.kind === 'found') return { st: g.st, r: rc.result };
   if (rc.kind === 'stop') return { st: rc.st, r: r0 };
+  if (r0.cnt > 0) {
+    if (rc.kind === 'found') return { st: g.st, r: mergeParse(r0, rc.result) };
+    return { st: g.st, r: r0 };
+  }
+  if (rc.kind === 'found') return { st: g.st, r: rc.result };
   if (rc.kind === 'unknown') return { st: 'f1unknown', r: r0 };   // 本体は 200/404 以外を結果に書かないので、記録されず次回に確かめ直す
   return { st: g.st, r: r0 };
 }
