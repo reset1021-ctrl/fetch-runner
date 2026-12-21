@@ -6,6 +6,15 @@ on:
       mode:
         description: 'plan＝数えるだけ／yes＝停止を送る／check＝止まったか確かめる'
         default: 'plan'
+      list:
+        description: '一覧方式の商品IDファイル名（空なら従来方式。例 tomeru-list-stop61.txt）'
+        default: ''
+      expect:
+        description: '件数の安全装置（従来方式は113）'
+        default: '113'
+      shop:
+        description: '店の安全装置（一覧方式はカンマ区切りで複数可）'
+        default: 'thebs'
 permissions:
   contents: read
   id-token: write
@@ -32,7 +41,8 @@ jobs:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
           MODE: ${{ inputs.mode }}
+          LIST: ${{ inputs.list }}
           FROM: '2026-12-16 07:06'
           TO: '2026-12-16 07:18'
-          SHOP: 'thebs'
-          EXPECT: '113'
+          SHOP: ${{ inputs.shop }}
+          EXPECT: ${{ inputs.expect }}

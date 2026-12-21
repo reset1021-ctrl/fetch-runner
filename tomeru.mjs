@@ -1,11 +1,45 @@
 // 間違って出した出品を停止する（12/16 7:22 陽貴さん「はい、THEBSの113件を停止してよいです。削除はしないでください」）。停止は control:'suspend' だけ。削除は使わない。
 // 対象は送信記録で「新規・201」だった物のうち、決めた時刻の間の物だけ。件数か店が1件でも合わなければ何も送らない。公開の記録には件数だけを出す。
+import fs from 'node:fs';
 import { google } from 'googleapis';
 import { append, replaceAll } from './sheets.mjs';
 import { full, isOrder, RH, updAt } from './ichihon-send.mjs';
-const { OUT, RAW_SHEET_ID: RAW, API_LOG, MODE = 'plan', FROM, TO, SHOP, EXPECT } = process.env, API = 'https://personal-shopper-api.buyma.com/api/v1/products.json', sleep = ms => new Promise(r => setTimeout(r, ms)), jst = () => new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16).replace('T', ' ');
+const { OUT, RAW_SHEET_ID: RAW, API_LOG, MODE = 'plan', FROM, TO, SHOP, EXPECT, LIST } = process.env, API = 'https://personal-shopper-api.buyma.com/api/v1/products.json', sleep = ms => new Promise(r => setTimeout(r, ms)), jst = () => new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16).replace('T', ' ');
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) }), read = async (id, range) => { try { return (await api.spreadsheets.values.get({ spreadsheetId: id, range })).data.values || []; } catch (e) { if ((e.code || e.status) === 400) return []; throw new Error('表を読めない'); } };
 const g = (x, re) => (String(x || '').match(re) || [])[1] || '', count = a => JSON.stringify(a.reduce((o, k) => (o[k] = (o[k] || 0) + 1, o), {}));
+if (LIST) {
+  // 一覧方式（2026-12-22 Claude決定）：商品IDの一覧ファイルで対象を決める。従来方式（送信記録の時刻範囲で選ぶ形）は下にそのまま残してある
+  // 安全装置は従来と同じ考え方：件数が EXPECT と合わなければ何も送らない／店が SHOP の範囲に全部入っていなければ何も送らない。SHOP はカンマ区切りで複数を許し、一覧の店が全部その中にある時だけ送る
+  const lines = fs.readFileSync(LIST, 'utf8').split(/[\s,]+/).map(s => s.trim()).filter(Boolean), ids = [...new Set(lines)];
+  if (lines.length !== ids.length) console.log(`一覧に重なりが ${lines.length - ids.length}件ある（重なりを除いた ${ids.length}件で進める）`);
+  const want = new Set(ids), lastL = new Map();
+  for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`); for (const r of x) { if (isOrder(r)) continue; const pid = String(r[4] || '').replace(/\.0$/, ''); if (!want.has(pid)) continue; const o = lastL.get(pid) || {}; if (o.at > updAt(r)) continue; lastL.set(pid, { at: updAt(r), ref: r[3] || o.ref || '', st: r[5] || (/"errors"/.test(r[6] || '') ? '出せなかった' : o.st || ''), raw: /"variants"/.test(r[6] || '') ? r[6] : o.raw }); } if (x.length < 3900) break; }
+  const T = ids.map(id => { const o = lastL.get(id) || {}; let sku = ''; try { sku = (JSON.parse(o.raw || '{}').style_numbers || []).map(s => s.number).join(' '); } catch { } return { id, ref: o.ref || '', sku, st: o.st || '記録なし', raw: o.raw }; });
+  for (const t of T) t.shop = g(t.raw, /"buying_shop_name":"([^"]*)"/) || '不明';
+  console.log(`対象 ${T.length}件・店 ${count(T.map(t => t.shop))}・今の状態 ${count(T.map(t => t.st))}`);
+  for (const t of T) console.log(`一覧 ${t.id} 店=${t.shop} 状態=${t.st} 品番=${t.sku || ''} 管理番号=${t.ref || ''}`);
+  const noRaw = T.filter(t => !t.raw); if (noRaw.length) console.log(`中身の記録が無い ${noRaw.length}件：${noRaw.map(t => t.id).join(',')}`);
+  if (T.length !== Number(EXPECT)) { console.log(`件数が ${EXPECT}件と合わないので何もしない`); process.exit(1); }
+  const shops = String(SHOP || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  const wrong = T.filter(t => !shops.includes(t.shop.toLowerCase())); if (wrong.length) { console.log(`店が指定の範囲（${SHOP}）に無い物が ${wrong.length}件あるので何もしない：${wrong.map(t => t.id + '(' + t.shop + ')').join(',')}`); process.exit(1); }
+  if (MODE === 'yes') {
+    // 送る前に仕入れ先の在庫を取り直す（2026-12-22 Claude決定）：「買える」と確かめられた物だけ一覧から外し、外した数を出す。取り直せなかった物は外さず「未確認」として数える（外すのは確かめられた物だけ）
+    const alive = async t => { const url = g(t.raw, /"shop_urls":\[\{[^}]*"url":"([^"]+)"/); if (!url) return '未確認'; try { if (url.includes('/products/')) { const r = await fetch(url.replace(/\/$/, '') + '.js', { headers: { 'Accept-Language': 'en' }, signal: AbortSignal.timeout(30000) }); if (r.status === 404) return '買えない'; if (!r.ok) return '未確認'; const j = await r.json().catch(() => null); if (!j || !Array.isArray(j.variants)) return '未確認'; return j.variants.some(v => v.available) ? '買える' : '買えない'; } const r = await fetch(url, { headers: { 'Accept-Language': 'en' }, signal: AbortSignal.timeout(30000) }); if (r.status === 404) return '買えない'; if (!r.ok) return '未確認'; const txt = (await r.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' '); return /売り切れ|sold[ -]?out|esaurito|out of stock/i.test(txt) ? '買えない' : '買える'; } catch { return '未確認'; } };
+    const back = [], unknown = [];
+    for (const t of T) { const a = await alive(t); if (a === '買える') back.push(t); else if (a === '未確認') unknown.push(t); await sleep(500); }
+    console.log(`在庫の取り直し：戻っていた（外す） ${back.length}件${back.length ? '：' + back.map(t => t.id).join(',') : ''}・取り直せなかった（外さない） ${unknown.length}件`);
+    const S0 = T.filter(t => !back.includes(t));
+    console.log(`外した後の対象 ${S0.length}件（EXPECT は ${EXPECT} から ${Number(EXPECT) - back.length} に下がる）`);
+    const kv = await read(RAW, "'送信の合言葉'!A1:A2"), tk = JSON.parse(await (await fetch(`${kv[1][0]}?op=ghjobs&n=0&key=${encodeURIComponent(kv[0][0])}`, { signal: AbortSignal.timeout(90000) })).text()).token; if (!tk) throw new Error('鍵をもらえない');
+    const S = S0.filter(t => t.id && t.raw && ['public', 'in_review'].includes(t.st)), rows = [], n = []; let ng = 0;
+    for (const t of S) { const product = full(t.raw, t.id, 'suspend'); if (!product) { n.push('中身が無い'); continue; } let code = 0, msg = ''; try { const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Buyma-Personal-Shopper-Api-Access-Token': tk }, body: JSON.stringify({ product }), signal: AbortSignal.timeout(60000) }); code = r.status; const x = await r.text(); msg = x.slice(0, 300); if (code === 429) msg = `reset=${Number(r.headers.get('x-rate-limit-reset')) || 0} ` + msg; if (code === 201) try { msg = JSON.parse(x).request_uid || ''; } catch { } } catch { msg = '届かなかった'; }
+      n.push(String(code)); rows.push([jst(), '停止', t.id, t.ref, t.sku || '', product.price || '', code, msg, Date.now()]); ng = code === 201 || code === 200 ? 0 : ng + 1; if ([401, 403, 429].includes(code) || ng >= 5) { console.log(`応答 ${code} のため途中でやめた`); break; } await sleep(1000); }
+    await append(OUT, '送信記録', RH, rows); console.log(`停止を送った ${rows.length}件・応答 ${count(n)}・今の状態が対象外で送らなかった ${S0.length - S.length}件`);
+    await replaceAll(OUT, '停止の証跡', ['商品ID', '管理番号', '品番', '店', '今の状態', '確かめた時刻'], S0.map(t => [t.id || '', t.ref, t.sku || '', t.shop, t.st, jst()]));
+  }
+  console.log(MODE === 'yes' ? '一覧方式はここまで' : `一覧方式 plan：数えるだけ（MODE=${MODE}・シートへは書かない・送らない）`);
+  process.exit(0);
+}
 const refs = new Map((await read(OUT, "'送信記録'!A2:I")).filter(r => r[1] === '新規' && String(r[6]) === '201' && r[0] >= FROM && r[0] <= TO).map(r => [r[3], r]));
 const hist = new Map(), last = new Map(); for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`); for (const r of x) if (!isOrder(r) && refs.has(r[3])) { hist.set(r[3], [...(hist.get(r[3]) || []), String(r[0]).slice(5, 19) + ' ' + (r[5] || 'エラー') + ' 更新' + (String(r[6] || '').match(/"updated_at":"([^"]+)"/) || [])[1]]); const o = last.get(r[3]) || {}; if (o.at > updAt(r)) continue; last.set(r[3], { at: updAt(r), id: String(r[4] || o.id || '').replace(/\.0$/, ''), st: r[5] || (/"errors"/.test(r[6] || '') ? '出せなかった' : ''), raw: /"variants"/.test(r[6] || '') ? r[6] : o.raw }); } if (x.length < 3900) break; }
 const T = [...refs.keys()].map(ref => ({ ref, sku: refs.get(ref)[4], ...(last.get(ref) || { st: '結果待ち' }) })), shop = t => g(t.raw, /"buying_shop_name":"([^"]*)"/) || '不明';
