@@ -156,11 +156,35 @@ function kanjiHit(hay, c) {
   }
 }
 
+// 金具・銀具・HARDWARE の直前にある色の語は色に数えない（2026-12-21 Claudeの追加の直し）。
+// 「ゴールド金具」「シルバー金具」「GOLD HARDWARE」の色は金具の色で、商品の色ではない。
+// 金具の語の直前（空白は挟んでよい）で終わる色の語を、長さを変えずに伏せ字にする
+const ALL_COLOR_WORDS = [...new Set(COLOR_CANON.flatMap(([, ws]) => ws))]
+  .sort((a, b) => b.length - a.length);
+function maskFixtureColors(s) {
+  const up = s.toUpperCase(), chars = s.split('');
+  for (const F of ['金具', '銀具', 'HARDWARE']) {
+    let i = 0;
+    for (;;) {
+      const j = up.indexOf(F, i); if (j < 0) break;
+      let k = j; while (k > 0 && up[k - 1] === ' ') k--;
+      for (const w of ALL_COLOR_WORDS) {
+        if (w.length <= k && up.slice(k - w.length, k) === w.toUpperCase()) {
+          for (let p = k - w.length; p < k; p++) chars[p] = '';
+          break;
+        }
+      }
+      i = j + F.length;
+    }
+  }
+  return chars.join('');
+}
+
 // テキスト（品番・商品名・競合のタイトル）から色の語を拾い、代表形の配列で返す
 export function colorWordsOf(text) {
   // 「金具」「銀具」の金・銀は色に数えない（金属の留め具の話で、色ではない）。
   // 長さを変えずに伏せ字にして、後段の全ての照合（修飾語の段を含む）から外す
-  const s = String(text || '').replace(/金具/g, '').replace(/銀具/g, ''), up = s.toUpperCase();
+  const s = maskFixtureColors(String(text || '')).replace(/金具/g, '').replace(/銀具/g, ''), up = s.toUpperCase();
   const aS = s.split(''), aU = up.split(''), spans = [], qualified = [];
   const findAll = (hay, pat) => { const out = []; let i = 0; for (;;) { const j = hay.indexOf(pat, i); if (j < 0) return out; out.push([j, pat.length]); i = j + 1; } };
   for (const [mod, mwords] of MODIFIERS)

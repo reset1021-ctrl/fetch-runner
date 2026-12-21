@@ -259,9 +259,17 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   check('色の穴: バッグ 金具 → 色なし', colorWordsOf('バッグ 金具').length === 0);
   check('色の穴: バッグ 銀具 → 色なし', colorWordsOf('バッグ 銀具').length === 0);
   check('色の穴: ブラック バッグ 金具 → BLACKだけ', JSON.stringify(colorWordsOf('ブラック バッグ 金具')) === '["BLACK"]');
-  // 例の文字列そのもの：GOLD は「ゴールド」という色の語自体から出る（金具の金からではない）
-  check('色の穴: ブラック バッグ ゴールド金具 → BLACKとGOLD（GOLDはゴールドから）',
-    JSON.stringify(colorWordsOf('ブラック バッグ ゴールド金具')) === '["BLACK","GOLD"]');
+  // 金具の直前の色の語は色に数えない（金具の色は商品の色ではない。2026-12-21 Claudeの追加の直し）
+  check('色の穴: ブラック バッグ ゴールド金具 → BLACKのみ',
+    JSON.stringify(colorWordsOf('ブラック バッグ ゴールド金具')) === '["BLACK"]');
+  check('色の穴: バッグ シルバー金具 → 色なし',
+    colorWordsOf('バッグ シルバー金具').length === 0);
+  check('色の穴: BAG GOLD HARDWARE → 色なし',
+    colorWordsOf('BAG GOLD HARDWARE').length === 0);
+  check('色の穴: BAG SILVER HARDWARE → 色なし',
+    colorWordsOf('BAG SILVER HARDWARE').length === 0);
+  check('色の穴: バッグ ゴールド → GOLD（金具が付かなければ色として拾う）',
+    JSON.stringify(colorWordsOf('バッグ ゴールド')) === '["GOLD"]');
   // 英字の短い語は単語の途中では拾わない
   check('色の穴: FEATURED → 色なし（REDを誤読しない）', colorWordsOf('FEATURED').length === 0);
   check('色の穴: LAYERED → 色なし（REDを誤読しない）', colorWordsOf('LAYERED').length === 0);
