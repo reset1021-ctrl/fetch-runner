@@ -180,11 +180,87 @@ function maskFixtureColors(s) {
   return chars.join('');
 }
 
+// --- ブランド名の伏せ字（2026-12-21 Claude検証で見つけた穴） ---
+// ブランド名に色の語が含まれていると、タイトルからの色の抽出が誤読する：
+// THOM BROWNE／トムブラウン→茶、OFF-WHITE／オフホワイト→白と合わなくなる、
+// RED VALENTINO→赤、BLACK COMME DES GARCONS→黒、GREEN LABEL RELAXING→緑、
+// BLUE BLUE JAPAN→青、RED WING→赤。colorWordsOf の前に、ブランド名の表に
+// 当たった範囲を長さを変えずに伏せ字にして、色として拾わないようにする。
+// 表の作り方（洗い出し）: ローカルの仕入れデータ（buyma-listing-5000/
+// extension-run の pool-direct の P_*.json・targets.json・候補CSV）のブランド欄
+// distinct 86,347 件のうち、ブランド名らしい形（数字なし・英字と空白等のみ・
+// 45字以内）884 件に絞り、現行の colorWordsOf で色が付く物を抽出。S2_THEBS の
+// 列ずれ（商品名の連結文字列）はブランドではないので除き、実ブランド・ライン名
+// だけを採用した。加えて Claude 指定の7ブランド。
+// 表に入れなかった物: NERO・PURPLE のような色の語そのものは、タイトルでは
+// 色として書かれる方が普通なので伏せない（伏せると本当の色まで消える）。
+const BRAND_PHRASES_EN = [
+  'THOM BROWNE', 'OFF-WHITE', 'RED VALENTINO', 'VALENTINO RED',
+  'BLACK COMME DES GARCONS', 'COMME DES GARCONS BLACK', 'GREEN LABEL RELAXING',
+  'BLUE BLUE JAPAN', 'BLUE BLUE', 'RED WING',
+  'WHITE MOUNTAINEERING', 'WHITE SAND', 'WHITE LABEL', 'BLACK LABEL',
+  'PURPLE LABEL', 'PURPLE BRAND', 'PINKO', 'PENNYBLACK', 'MONTBLANC',
+  'MONT BLANC', 'CASABLANCA', 'BLANCHA', 'BLUEMARBLE', 'BLUE SKY INN',
+  'BIANCO LEVRIN', 'BLANCA VITA', 'STUDIO BLANCO', 'VOILE BLANCHE', 'LE NOIR',
+  'MARIA BLACK', 'PHILIP NOIR', 'NOIR KEI NINOMIYA', 'DUCANERO',
+  'NEROGIARDINI', 'CRAIG GREEN', 'EDWARD GREEN', 'GREEN GEORGE',
+  'MISTER GREEN', 'BOSS GREEN', 'ORLEBAR BROWN', 'MARTINE ROSE',
+  'ROWEN ROSE', 'LA ROSE', 'THE ROSE IBIZA', 'ROSE BURRITO', 'ROSSO PURO',
+  'VIOLA RICCI', 'WALTER VIOLET', 'GREY MER', 'GOLD HAWK', 'ICECREAM',
+  'QUIKSILVER', 'INCOTEX BLUE DIVISION', 'IVORY PARIS',
+];
+const BRAND_PHRASES_JA = [
+  'トムブラウン', 'オフホワイト', 'レッドヴァレンティノ', 'レッドバレンティノ',
+  'ブラックコムデギャルソン', 'コムデギャルソンブラック',
+  'グリーンレーベルリラクシング', 'ブルーブルージャパン', 'レッドウィング',
+  'ホワイトマウンテニアリング', 'カサブランカ', 'モンブラン', 'ピンコ',
+  'ペニーブラック', 'クレイググリーン', 'エドワードグリーン', 'マーティンローズ',
+  'マリアブラック', 'ノワールケイニノミヤ', 'ブルーマーブル', 'クイックシルバー',
+];
+const brandPhraseRe = p => new RegExp(
+  p.split(/[\s-]+/).filter(Boolean)
+    .map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\-]*'), 'g');
+function maskBrandNames(s) {
+  const chars = s.split('');
+  const blank = (j, len) => { for (let k = j; k < j + len && k < chars.length; k++) chars[k] = '\u0001'; };
+  // 英語のブランド名: 大文字化したテキストに、語の区切り（空白・ハイフン・
+  // 無し）の違いを吸収して照らす。前後が英字の時は単語の途中なので伏せない
+  const up = s.toUpperCase();
+  for (const p of BRAND_PHRASES_EN) {
+    const re = brandPhraseRe(p);
+    let m;
+    while ((m = re.exec(up)) !== null) {
+      const j = m.index, len = m[0].length;
+      if (!len) { re.lastIndex++; continue; }
+      const before = j === 0 ? '' : up[j - 1];
+      const after = j + len >= up.length ? '' : up[j + len];
+      if (!/[A-Z]/.test(before) && !/[A-Z]/.test(after)) blank(j, len);
+    }
+  }
+  // 日本語のブランド名: 空白を除いた並びで照らす
+  // （「グリーンレーベル リラクシング」のような空白入りの表記も伏せるため）
+  const stripped = [], map = [];
+  for (let i = 0; i < s.length; i++)
+    if (s[i] !== ' ' && s[i] !== '　') { stripped.push(s[i]); map.push(i); }
+  const st = stripped.join('');
+  for (const p of BRAND_PHRASES_JA) {
+    const q = p.replace(/[ 　]/g, '');
+    let i = 0;
+    for (;;) {
+      const j = st.indexOf(q, i); if (j < 0) break;
+      blank(map[j], map[j + q.length - 1] - map[j] + 1);
+      i = j + 1;
+    }
+  }
+  return chars.join('');
+}
+
 // テキスト（品番・商品名・競合のタイトル）から色の語を拾い、代表形の配列で返す
 export function colorWordsOf(text) {
-  // 「金具」「銀具」の金・銀は色に数えない（金属の留め具の話で、色ではない）。
-  // 長さを変えずに伏せ字にして、後段の全ての照合（修飾語の段を含む）から外す
-  const s = maskFixtureColors(String(text || '')).replace(/金具/g, '').replace(/銀具/g, ''), up = s.toUpperCase();
+  // ブランド名に含まれる色の語は色に数えない（上の maskBrandNames）。
+  // 「金具」「銀具」の金・銀も色に数えない（金属の留め具の話で、色ではない）。
+  // どちらも長さを変えずに伏せ字にして、後段の全ての照合（修飾語の段を含む）から外す
+  const s = maskFixtureColors(maskBrandNames(String(text || ''))).replace(/金具/g, '').replace(/銀具/g, ''), up = s.toUpperCase();
   const aS = s.split(''), aU = up.split(''), spans = [], qualified = [];
   const findAll = (hay, pat) => { const out = []; let i = 0; for (;;) { const j = hay.indexOf(pat, i); if (j < 0) return out; out.push([j, pat.length]); i = j + 1; } };
   for (const [mod, mwords] of MODIFIERS)
@@ -259,6 +335,41 @@ export function colorFieldColors(html) {
     for (const w of words) if (!colors.includes(w)) colors.push(w);
   }
   return colors;
+}
+
+// --- 自分の商品の色は、自出品ページの色の欄を正にする（2026-12-21 Claude決定） ---
+// 自分の商品の色をタイトル（品番＋商品名）から拾うと、ブランド名の色の語や
+// 商品名の言い回しに引っ張られる。THOM BROWNE の件（MJC405E06455 100）では
+// 手作業で自出品ページの色の欄（ホワイト系）を正として照らし直した。
+// その形の部品：自出品ページの色の欄（colorSizes）が取れる時はそれを正とし、
+// 取れない時だけタイトルから拾う。色の欄が色を返した時はタイトルの色とは
+// 混ぜない（正は1つに決める）。
+// 戻り値 { colors, source }: source は 'field'（色の欄）か 'title'（タイトル）。
+export function ownColors({ fieldHtml = null, sku = '', name = '' } = {}) {
+  if (fieldHtml) {
+    const fc = colorFieldColors(fieldHtml);
+    if (fc && fc.length) return { colors: fc, source: 'field' };
+  }
+  return { colors: colorWordsOf(`${sku || ''} ${name || ''}`.trim()), source: 'title' };
+}
+
+// 自出品ページを取得して ownColors を適用する形。
+// fetchPage(url) -> { st, body }、pace は取得の前に1回呼ぶ（colorFieldKept と同じ流儀）。
+// 403/429 の時は { colors: null, source: 'field', stop } を返して呼び出し側の
+// 当日停止に乗せる（タイトルの色で誤魔化して先へ進まない）。
+// 取得失敗・欄なし・欄に色の語なしの時はタイトルに落とす（stop は 0）。
+export async function ownColorsWithFetch({ sku = '', name = '', itemUrl = '', fetchPage, pace } = {}) {
+  if (itemUrl && typeof fetchPage === 'function') {
+    if (pace) await pace();
+    let g = null;
+    try { g = await fetchPage(itemUrl); } catch { g = null; }
+    if (g && (g.st === 403 || g.st === 429)) return { colors: null, source: 'field', stop: g.st };
+    if (g && g.st === 200 && g.body) {
+      const r = ownColors({ fieldHtml: g.body, sku, name });
+      if (r.source === 'field') return { ...r, stop: 0 };
+    }
+  }
+  return { ...ownColors({ sku, name }), stop: 0 };
 }
 
 // タイトルで色が合わなかった競合を、商品ページの色の欄で照らし直す。

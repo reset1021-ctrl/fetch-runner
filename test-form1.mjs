@@ -3,7 +3,7 @@
 // 背景：元の形で「競合なし（404／検索0件）」だった物の半数が形①では競合がいた
 // （抜き出し検証2回・各10件中5件）。形①の生成規則は検証スクリプトの正本と同一であること、
 // 確かめ直しの分岐（見つけた／なし／作れない／確かめられなかった／停止）が仕様どおりであることを確かめる。
-import { form1Of, recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldColors, colorFieldKept } from './form1.mjs';
+import { form1Of, recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldColors, colorFieldKept, ownColors, ownColorsWithFetch } from './form1.mjs';
 import { buymaSearch, mergeSearchResults, colorFieldFallback } from './kakunin.mjs';
 
 let ng = 0;
@@ -196,7 +196,10 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
 {
   check('色合い: ダークブラウン は BROWN でなく DARK:BROWN', JSON.stringify(colorWordsOf('ダークブラウン')) === '["DARK:BROWN"]');
   check('色合い: DARK BROWN も DARK:BROWN', JSON.stringify(colorWordsOf('DARK BROWN')) === '["DARK:BROWN"]');
-  check('色合い: オフホワイト は WHITE でなく OFF:WHITE', JSON.stringify(colorWordsOf('オフホワイト')) === '["OFF:WHITE"]');
+  // オフホワイト は旧ルールでは OFF:WHITE だったが、ブランド名（OFF-WHITE）として
+  // 伏せる新ルール（2026-12-21 Claude指定）が優先する。修飾語の段自体は残る
+  check('色合い: オフホワイト はブランド名として伏せる（旧ルールから変更）', colorWordsOf('オフホワイト').length === 0);
+  check('色合い: OFF BLACK は OFF:BLACK のまま（修飾語の段は残る）', JSON.stringify(colorWordsOf('OFF BLACK')) === '["OFF:BLACK"]');
   check('色合い: ホワイト は WHITE のまま', JSON.stringify(colorWordsOf('ホワイト')) === '["WHITE"]');
   check('色合い: ブラウン は BROWN のまま', JSON.stringify(colorWordsOf('ブラウン')) === '["BROWN"]');
   const kept = colorKept([{ t: 'バッグ ダークブラウン' }, { t: 'バッグ ブラウン' }], colorWordsOf('バッグ ブラウン'), e => e.t);
@@ -399,6 +402,93 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
     parse: async (b, f) => { const oc = colorWordsOf('M4265VC BROWN'); const r1 = buymaSearch(b, f, 'Antonioli', oc);
       return r1 || await colorFieldFallback(b, f, 'Antonioli', oc, { fetchPage: async u => itemPagesMiss[u] }); } });
   check('色の欄×一気通し: 色の欄でも合わなければ unknown のまま', rcM.kind === 'unknown');
+}
+
+// --- ブランド名の色の語は色に数えない（2026-12-21 Claude検証で見つけた穴） ---
+{
+  // 指定の7ブランド：ブランド名だけでは色が付かない（英語・カタカナとも）
+  check('ブランド: THOM BROWNE → 色なし', colorWordsOf('THOM BROWNE シャツ').length === 0);
+  check('ブランド: トムブラウン → 色なし', colorWordsOf('トムブラウン シャツ').length === 0);
+  check('ブランド: OFF-WHITE → 色なし', colorWordsOf('OFF-WHITE スニーカー').length === 0);
+  check('ブランド: OFF WHITE（空白区切り）→ 色なし', colorWordsOf('OFF WHITE スニーカー').length === 0);
+  check('ブランド: オフホワイト → 色なし', colorWordsOf('オフホワイト スニーカー').length === 0);
+  check('ブランド: RED VALENTINO → 色なし', colorWordsOf('RED VALENTINO ドレス').length === 0);
+  check('ブランド: レッドヴァレンティノ → 色なし', colorWordsOf('レッドヴァレンティノ ドレス').length === 0);
+  check('ブランド: レッドバレンティノ → 色なし', colorWordsOf('レッドバレンティノ ドレス').length === 0);
+  check('ブランド: BLACK COMME DES GARCONS → 色なし', colorWordsOf('BLACK COMME DES GARCONS シャツ').length === 0);
+  check('ブランド: COMME DES GARCONS BLACK → 色なし', colorWordsOf('COMME DES GARCONS BLACK シャツ').length === 0);
+  check('ブランド: ブラックコムデギャルソン → 色なし', colorWordsOf('ブラックコムデギャルソン シャツ').length === 0);
+  check('ブランド: GREEN LABEL RELAXING → 色なし', colorWordsOf('GREEN LABEL RELAXING ジャケット').length === 0);
+  check('ブランド: グリーンレーベルリラクシング → 色なし', colorWordsOf('グリーンレーベルリラクシング ジャケット').length === 0);
+  check('ブランド: グリーンレーベル リラクシング（空白入り）→ 色なし', colorWordsOf('グリーンレーベル リラクシング ジャケット').length === 0);
+  check('ブランド: BLUE BLUE JAPAN → 色なし', colorWordsOf('BLUE BLUE JAPAN シャツ').length === 0);
+  check('ブランド: ブルーブルージャパン → 色なし', colorWordsOf('ブルーブルージャパン シャツ').length === 0);
+  check('ブランド: RED WING → 色なし', colorWordsOf('RED WING ブーツ').length === 0);
+  check('ブランド: レッドウィング → 色なし', colorWordsOf('レッドウィング ブーツ').length === 0);
+  // ブランド名の後ろにある本来の色の語は今までどおり拾える
+  check('ブランド: THOM BROWNE＋ホワイト → WHITE', JSON.stringify(colorWordsOf('THOM BROWNE シャツ ホワイト')) === '["WHITE"]');
+  check('ブランド: トムブラウン＋ブラック → BLACK', JSON.stringify(colorWordsOf('トムブラウン シャツ ブラック')) === '["BLACK"]');
+  check('ブランド: OFF-WHITE＋ブラック → BLACK', JSON.stringify(colorWordsOf('OFF-WHITE スニーカー ブラック')) === '["BLACK"]');
+  check('ブランド: RED WING＋ブラウン → BROWN', JSON.stringify(colorWordsOf('RED WING ブーツ ブラウン')) === '["BROWN"]');
+  check('ブランド: バッグ レッド → RED（ブランドでない色は拾う）', JSON.stringify(colorWordsOf('バッグ レッド')) === '["RED"]');
+  check('ブランド: バッグ RED → RED', JSON.stringify(colorWordsOf('バッグ RED')) === '["RED"]');
+  // 洗い出しで足したブランドの抜き出し確認
+  check('ブランド: PINKO → 色なし', colorWordsOf('PINKO バッグ').length === 0);
+  check('ブランド: MONTBLANC → 色なし', colorWordsOf('MONTBLANC バッグ').length === 0);
+  check('ブランド: モンブラン → 色なし', colorWordsOf('モンブラン バッグ').length === 0);
+  check('ブランド: CASABLANCA → 色なし', colorWordsOf('CASABLANCA シャツ').length === 0);
+  check('ブランド: White Mountaineering → 色なし', colorWordsOf('White Mountaineering ジャケット').length === 0);
+  check('ブランド: CRAIG GREEN＋ブラック → BLACKだけ', JSON.stringify(colorWordsOf('CRAIG GREEN ジャケット ブラック')) === '["BLACK"]');
+  check('ブランド: クイックシルバー → 色なし（SILVERを誤読しない）', colorWordsOf('クイックシルバー Tシャツ').length === 0);
+  // 色の語そのものは伏せない（タイトルでは色として書かれる方が普通）
+  check('ブランド: NERO は色として拾うまま', JSON.stringify(colorWordsOf('バッグ NERO')) === '["BLACK"]');
+  check('ブランド: PURPLE は色として拾うまま', JSON.stringify(colorWordsOf('バッグ PURPLE')) === '["PURPLE"]');
+  // 照合への効き方：ブランド名しか色の手がかりが無い商品は、色が合う扱いにせず unknown 側へ倒れる
+  const origBrandOnly = colorWordsOf('MJC405E06455 100 THOM BROWNE');
+  check('ブランド: THOM BROWNE の品番＋商品名からは色が取れない', origBrandOnly.length === 0);
+  const liB = (price, name, shop) => `<li class="product x"><div class="product_img" price="${price}" syo_name="${name}" brand_name="Thom Browne"></div>` +
+    `<span class="product_Buyer"><a href="/buyer/999.html">${shop}</a></span></li>`;
+  const pageB = '<ul>' + liB(50000, 'Thom Browne MJC405E06455 シャツ ホワイト', 'SHOPX') + '</ul>';
+  check('ブランド: 元の色が空なら競合は残らず null（＝確かめられなかった）',
+    buymaSearch(pageB, 'MJC405E06455', 'Thom Browne', origBrandOnly) === null);
+  // 競合タイトル側のブランド名も伏せる：THOM BROWNE の白シャツは WHITE として当たる
+  const keptB = colorKept([{ t: 'THOM BROWNE シャツ ホワイト' }, { t: 'THOM BROWNE シャツ' }], ['WHITE'], e => e.t);
+  check('ブランド: 競合タイトルのブランド名は伏せ、本来の色で当たる', keptB.length === 1 && keptB[0].t === 'THOM BROWNE シャツ ホワイト');
+}
+
+// --- 自分の商品の色は、自出品ページの色の欄を正にする（2026-12-21 Claude決定の部品） ---
+{
+  const itemPage = cs => '<html><body><script class="js-react-on-rails-component" data-component-name="ShippingMethods" data-dom-id="x" type="application/json">' +
+    JSON.stringify({ isSmartPhone: false, colorSizes: cs }) + '</script></body></html>';
+  const csOf = (name, master_name, master_english_name) => ({ color: { id: 1, name, master_name, master_english_name }, is_buyable: true, size: { name: 'M' } });
+  const whitePage = itemPage([csOf('ホワイト', 'ホワイト（白）系', 'white')]);
+  // 色の欄が取れればそれが正（タイトルに別の色の語があっても混ぜない）
+  const oc1 = ownColors({ fieldHtml: whitePage, sku: 'ABC123', name: 'バッグ ブラウン' });
+  check('自出品の色: 色の欄が正（タイトルのブラウンに引っ張られない）', oc1.source === 'field' && JSON.stringify(oc1.colors) === '["WHITE"]');
+  // THOM BROWNE の件の形：自出品ページの色の欄（ホワイト系）を正として照らす
+  const oc2 = ownColors({ fieldHtml: whitePage, sku: 'MJC405E06455 100', name: 'THOM BROWNE シャツ' });
+  check('自出品の色: THOM BROWNE 件は色の欄の WHITE', oc2.source === 'field' && JSON.stringify(oc2.colors) === '["WHITE"]');
+  // 欄が無い・壊れている・色の語が無い時はタイトルに落とす
+  const oc3 = ownColors({ sku: 'ABC123', name: 'バッグ ブラウン' });
+  check('自出品の色: ページが無ければタイトル', oc3.source === 'title' && JSON.stringify(oc3.colors) === '["BROWN"]');
+  const oc4 = ownColors({ fieldHtml: '<html>欄なし</html>', sku: 'ABC123', name: 'バッグ ブラウン' });
+  check('自出品の色: 欄が無ければタイトル', oc4.source === 'title' && JSON.stringify(oc4.colors) === '["BROWN"]');
+  const oc5 = ownColors({ fieldHtml: itemPage([csOf('0474', 'その他', '')]), sku: 'ABC123', name: 'バッグ ブラウン' });
+  check('自出品の色: 欄に色の語が無ければタイトル', oc5.source === 'title' && JSON.stringify(oc5.colors) === '["BROWN"]');
+  // 取得する形：200で欄があれば field、403は当日停止の合図、取得失敗はタイトル
+  const ow1 = await ownColorsWithFetch({ sku: 'ABC123', name: 'バッグ ブラウン', itemUrl: 'https://www.buyma.com/item/1/',
+    fetchPage: async () => ({ st: 200, body: whitePage }) });
+  check('自出品の色（取得）: 200で色の欄が正になる', ow1.source === 'field' && JSON.stringify(ow1.colors) === '["WHITE"]' && ow1.stop === 0);
+  const ow2 = await ownColorsWithFetch({ sku: 'ABC123', name: 'バッグ ブラウン', itemUrl: 'https://www.buyma.com/item/1/',
+    fetchPage: async () => ({ st: 403, body: '' }) });
+  check('自出品の色（取得）: 403 は stop で colors は null', ow2.stop === 403 && ow2.colors === null);
+  const ow3 = await ownColorsWithFetch({ sku: 'ABC123', name: 'バッグ ブラウン', itemUrl: 'https://www.buyma.com/item/1/',
+    fetchPage: async () => ({ st: 'err', body: '' }) });
+  check('自出品の色（取得）: 取得失敗はタイトルに落とす', ow3.source === 'title' && JSON.stringify(ow3.colors) === '["BROWN"]' && ow3.stop === 0);
+  let paceCnt2 = 0;
+  await ownColorsWithFetch({ sku: 'ABC123', name: 'バッグ', itemUrl: 'https://www.buyma.com/item/1/',
+    fetchPage: async () => ({ st: 200, body: whitePage }), pace: async () => { paceCnt2++; } });
+  check('自出品の色（取得）: pace は取得の前に1回', paceCnt2 === 1);
 }
 
 console.log(ng ? `\n失敗 ${ng} 件` : '\n全部合格');
