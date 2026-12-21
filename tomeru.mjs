@@ -16,7 +16,8 @@ if (LIST) {
   const want = new Set(ids), lastL = new Map();
   for (let i = 2; ; i += 4000) { const x = await read(API_LOG, `'webhook'!A${i}:G${i + 3999}`); for (const r of x) { if (isOrder(r)) continue; const pid = String(r[4] || '').replace(/\.0$/, ''); if (!want.has(pid)) continue; const o = lastL.get(pid) || {}; if (o.at > updAt(r)) continue; lastL.set(pid, { at: updAt(r), ref: r[3] || o.ref || '', st: r[5] || (/"errors"/.test(r[6] || '') ? '出せなかった' : o.st || ''), raw: /"variants"/.test(r[6] || '') ? r[6] : o.raw }); } if (x.length < 3900) break; }
   // 店名は buying_shop_name を正とするが、null の出品（2026-12-22 plan で17件実測）では shop_urls の label で見る。同じ店の別表記（G&B と G_and_B）は照合の時に寄せる
-  const normShop = s => { const x = String(s || '').trim().toLowerCase(); return x === 'g&b' ? 'g_and_b' : x; };
+  // 店名の寄せ方（2026-12-22 plan と実物確認）：空白は _ に寄せる（Feuille Shop→feuille_shop）。別表記は実物の shop_urls で裏を取った分だけ寄せる（G&B＝gebnegozionline.com の店で G_and_B と同一／NUGNES＝nugnes1920.com の店で nugnes1920 と同一）
+  const normShop = s => { const x = String(s || '').trim().toLowerCase().replace(/\s+/g, '_'); return { 'g&b': 'g_and_b', 'nugnes': 'nugnes1920' }[x] || x; };
   const T = ids.map(id => { const o = lastL.get(id) || {}; let sku = ''; try { sku = (JSON.parse(o.raw || '{}').style_numbers || []).map(s => s.number).join(' '); } catch { } if (!sku) sku = fileSku.get(id) || ''; return { id, ref: o.ref || '', sku, st: o.st || '記録なし', raw: o.raw }; });
   for (const t of T) t.shop = g(t.raw, /"buying_shop_name":"([^"]*)"/) || g(t.raw, /"shop_urls":\[\{"label":"([^"]*)"/) || '不明';
   console.log(`対象 ${T.length}件・店 ${count(T.map(t => normShop(t.shop)))}・今の状態 ${count(T.map(t => t.st))}`);
