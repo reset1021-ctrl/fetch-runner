@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, V2 } from './kakunin.mjs';
-import { recheckForm1 } from './form1.mjs';
+import { recheckForm1, colorWordsOf } from './form1.mjs';
 import { FORBIDDEN_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
 import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore, imageNgShop, orderCand, RECHECK_CAP } from './ichihon-logic.mjs';
@@ -245,11 +245,12 @@ async function main() {
       if (!m.cnt) {
         const rc = await recheckForm1({ sku: w.sku, pace: () => sleep(2500),
           check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
-          parse: (b, f) => buymaSearch(b, f, w.brand) });
+          parse: (b, f) => buymaSearch(b, f, w.brand, colorWordsOf(w.sku + ' ' + (w.name || ''))) });
         if (rc.kind === 'stop') { stopWhy = `BUYMAが${rc.st}を返したので止めた`; break; }
         if (rc.kind === 'found') { m = rc.result; st['形①で発見'] = (st['形①で発見'] || 0) + 1; }
         else if (rc.kind === 'unknown') { st['形①で確かめられず'] = (st['形①で確かめられず'] || 0) + 1; m = null;
-          if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; } await sleep(Math.min(90000, err * 15000)); }
+          // 形①を作れなかっただけ（nofetch）の時は接続の失敗と数えない（止めず、記録せず次回に回す）
+          if (!rc.nofetch) { if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; } await sleep(Math.min(90000, err * 15000)); } }
       }
       if (m) { const row = [k, w.sku, m.min, m.cnt, m.shop, Date.now(), jst(), m.near]; buf.push(row); put(row); n++; } }
     else if (++err >= 8) { stopWhy = '接続の失敗が続いたので止めた'; break; } else await sleep(Math.min(90000, err * 15000));   // 混んでいる（503）時は、待つ時間を延ばしながら続ける。すぐ止めると次の回の読み込みに4分かかる
@@ -316,7 +317,7 @@ async function main() {
     if (!q.cnt) {
       const rc = await recheckForm1({ sku: c.sku, pace: () => sleep(2500),
         check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
-        parse: (b2, f) => buymaSearch(b2, f, c.brand) });
+        parse: (b2, f) => buymaSearch(b2, f, c.brand, colorWordsOf(c.sku + ' ' + (c.name || ''))) });
       if (rc.kind === 'stop') { rstop = true; return false; }
       if (rc.kind === 'unknown') { rs.ng++; return false; }
       if (rc.kind === 'found') q = rc.result;

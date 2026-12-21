@@ -5,7 +5,7 @@
 // 原価などの中身は記録（ログ）に出さない（公開リポジトリのため）。件数だけ出す。
 import { append, readRange } from './sheets.mjs';
 import { decide, N } from './send-queue.mjs';
-import { recheckForm1 } from './form1.mjs';
+import { recheckForm1, colorWordsOf, colorKept } from './form1.mjs';
 const MY_BUYER = '12885206';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -30,13 +30,22 @@ export function shortCode(txt, code) {
 export const V2 = -2;   // 「色番号を省いた出品の最安」の欄に入れる印。新しい数え方で確かめた結果だけに付く
 const dec = s => String(s || '').replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 export function sameBrand(a, b) { const x = N(dec(a).normalize('NFKC')), y = N(dec(b).normalize('NFKC')); return !!x && !!y && (x.includes(y) || y.includes(x) || (x.length >= 5 && x.slice(0, 5) === y.slice(0, 5))); }
-export function buymaSearch(html, code, brand) {
+export function buymaSearch(html, code, brand, origColors) {
   const key = N(code), xs = [];
   for (const b of String(html).split(/<li[^>]*class="[^"]*\bproduct\b[^"]*"/).slice(1)) {
     const tag = (b.match(/<div[^>]*class="product_img[^"]*"[^>]*>/) || [])[0]; if (!tag) continue;
     const at = k => (tag.match(new RegExp('\\s' + k + '="([^"]*)"')) || [])[1] || '', p = Number(at('price')), bu = b.match(/class="product_Buyer">\s*<a[^>]*href="\/buyer\/(\d+)[^"]*"[^>]*>([^<]+)</) || []; if (!p || bu[1] === MY_BUYER) continue;
     const inName = N(dec(at('syo_name')).normalize('NFKC')).includes(key); if (!inName && brand && key.length < 10 && !sameBrand(at('brand_name'), brand)) continue;
-    xs.push({ p, shop: bu[2] ? dec(bu[2]).trim() : '', same: { ok: true, reason: '品番・ブランド一致' } });
+    xs.push({ p, shop: bu[2] ? dec(bu[2]).trim() : '', same: { ok: true, reason: '品番・ブランド一致' }, nm: dec(at('syo_name')) });
+  }
+  // 形①の時だけ（origColors が渡された時）: 色が元の商品と合う物だけを数える。
+  // 競合が出たのに色が合う物が1件も無ければ null を返す（呼び出し側は「確かめられなかった」にする）
+  if (origColors) {
+    if (xs.length) {
+      const kept = colorKept(xs, origColors, x => x.nm);
+      if (!kept.length) return null;
+      xs.length = 0; xs.push(...kept);
+    }
   }
   xs.sort((a, b) => a.p - b.p);
   return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop, same: xs[0].same, near: V2 } : { min: '', cnt: 0, shop: '', same: { ok: false, reason: '競合なし' }, near: V2 };
@@ -80,7 +89,7 @@ export async function kakunin(RAW, say, leftMs) {
     if (g.st === 404 || (r && !r.cnt)) {
       const rc = await recheckForm1({ sku: c, pace: () => sleep(2500),
         check: f => get(`https://www.buyma.com/r/${encodeURIComponent(f)}/`),
-        parse: (b, f) => buymaSearch(b, f, t && t.brand) });
+        parse: (b, f) => buymaSearch(b, f, t && t.brand, colorWordsOf(c + ' ' + (t && t.name || ''))) });
       if (rc.kind === 'stop') { why = `BUYMA が ${rc.st} → 止めた（迂回しない）`; break; }
       if (rc.kind === 'unknown') { f1.unknown++; await sleep(2500); continue; }
       if (rc.kind === 'found') { f1.found++; r = rc.result; }

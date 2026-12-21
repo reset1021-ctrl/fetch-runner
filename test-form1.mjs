@@ -3,7 +3,7 @@
 // 背景：元の形で「競合なし（404／検索0件）」だった物の半数が形①では競合がいた
 // （抜き出し検証2回・各10件中5件）。形①の生成規則は検証スクリプトの正本と同一であること、
 // 確かめ直しの分岐（見つけた／なし／作れない／確かめられなかった／停止）が仕様どおりであることを確かめる。
-import { form1Of, recheckForm1 } from './form1.mjs';
+import { form1Of, recheckForm1, colorWordsOf, colorKept } from './form1.mjs';
 import { buymaSearch } from './kakunin.mjs';
 
 let ng = 0;
@@ -89,10 +89,18 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   }
 }
 {
-  // 作れない品番は取得自体を呼ばない
+  // 作れない品番（数字で終わらない形）は取得自体を呼ばない
   let called = false;
-  const rc = await recheckForm1({ sku: 'K2116RWK89', check: async () => { called = true; return foundPage; }, parse: parseStub });
+  const rc = await recheckForm1({ sku: 'ABCDEFGH', check: async () => { called = true; return foundPage; }, parse: parseStub });
   check('recheck: 作れない → unmakable・取得しない', rc.kind === 'unmakable' && !called);
+}
+{
+  // 「区切りなし・末尾数字」で形①を作れない品番は、取得せずに「確かめられなかった（nofetch）」へ倒す
+  for (const sku of ['K2116RWK89', '11567918091809', 'RS25072', 'LDMPCLF208XC722']) {
+    let called = false;
+    const rc = await recheckForm1({ sku, check: async () => { called = true; return foundPage; }, parse: parseStub });
+    check(`recheck: ${sku} は未確認（nofetch）に倒す`, rc.kind === 'unknown' && rc.nofetch === true && !called);
+  }
 }
 {
   // pace は取得の前に1回だけ呼ばれる
@@ -109,6 +117,62 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   check('recheck×buymaSearch: 形①のページで競合を見つける', rc.kind === 'found' && rc.result.min === 60230 && rc.result.cnt === 1);
   const rc2 = await recheckForm1({ sku: 'MA-317091-IT38', check: async () => ({ st: 200, body: '<html><body>該当する商品はありません</body></html>' }), parse: (b, f1) => buymaSearch(b, f1, 'Max Mara') });
   check('recheck×buymaSearch: 出品が無いページ → none', rc2.kind === 'none');
+}
+
+// --- 規則d：初回79件で「作れなかった」38件（first79-recheck-2026-12-21.md）の実物フィクスチャ ---
+{
+  const makable = [
+    ['817166V5AG13299', '817166V5AG'], ['F0X1ZTHU2AXN0000', 'F0X1ZTHU2AXN'],
+    ['FTDFKLHULYLN0000', 'FTDFKLHULYLN'], ['852334TTL781240', '852334TTL'],
+    ['FTC17TFUBGBN0000', 'FTC17TFUBGBN'], ['S56WF0161P4300T5166', 'S56WF0161P4300T'],
+    ['S74KB0819S39021900', 'S74KB0819S'], ['F27DQTFQZAES8100', 'F27DQTFQZAES'],
+    ['MPF26DN00201', 'MPF26DN'], ['FXXDATJBSR9B6724', 'FXXDATJBSR9B'],
+    ['GC000581D124222157', 'GC000581D'], ['LDJ08WC0009P8931001', 'LDJ08WC0009P'],
+    ['LDJ03GP0168J14818001', 'LDJ03GP0168J'], ['LDJ22GP0153J14511106', 'LDJ22GP0153J'],
+    ['LDJ21GP0153J14747331', 'LDJ21GP0153J'], ['LDJ47GP0164J15365102', 'LDJ47GP0164J'],
+    ['GUP01053P00066735759', 'GUP01053P'], ['LDJ03GP0150J14747001', 'LDJ03GP0150J'],
+    ['MWL437OF1157035', 'MWL437OF'], ['M61045MM08LM6713', 'M61045MM08LM'],
+    ['LDJ08ZH0123P9447001', 'LDJ08ZH0123P'], ['LDJ07ZH0059P8930280', 'LDJ07ZH0059P'],
+  ];
+  for (const [sku, want] of makable) check(`form1Of 規則d: ${sku} → ${want}`, form1Of(sku).f === want);
+  const stillNull = ['26260161726E15', 'N0611707C05', '271E15', '10270391A193412B020',
+    '10221851A167321B000', 'D233006BLINK011', 'RO01F6701TUS09', '11567918091809',
+    '2611131201600021', 'RS25072', 'MCC00TCO122U901', 'MCC00UCO122U897', '2500996S642',
+    'A1212281AYG1', '6201005302P154SMP154', '5403000MWL0098N401'];
+  for (const sku of stillNull) check(`form1Of 規則d: ${sku} は作れないまま`, form1Of(sku).f === null);
+}
+
+// --- 色の語の抽出 ---
+{
+  check('color: ブラック → BLACK', JSON.stringify(colorWordsOf('スカート ブラック')) === '["BLACK"]');
+  check('color: Black → BLACK', JSON.stringify(colorWordsOf('Skirt Black')) === '["BLACK"]');
+  check('color: ネイビー → NAVY', JSON.stringify(colorWordsOf('ネイビー')) === '["NAVY"]');
+  check('color: グレーとGREYは同じGRAY', JSON.stringify(colorWordsOf('グレー')) === '["GRAY"]' && JSON.stringify(colorWordsOf('GREY')) === '["GRAY"]');
+  check('color: ボルドー → BURGUNDY', JSON.stringify(colorWordsOf('ボルドー')) === '["BURGUNDY"]');
+  check('color: REDBLACK は RED と BLACK', JSON.stringify(colorWordsOf('LD1002081003REDBLACK')) === '["BLACK","RED"]');
+  check('color: 色の語が無ければ空', colorWordsOf('MA-317091').length === 0);
+  const kept = colorKept([{ t: 'バッグ ブラック' }, { t: 'バッグ ブラウン' }, { t: 'バッグ' }], ['BROWN'], e => e.t);
+  check('colorKept: 色が合う物だけ残す', kept.length === 1 && kept[0].t === 'バッグ ブラウン');
+}
+
+// --- 色ルール×buymaSearch（Claude指摘の形: 形①で別の色の安い競合が出る） ---
+{
+  const li = (price, name, shop) => `<li class="product x"><div class="product_img" price="${price}" syo_name="${name}" brand_name="Antonioli"></div>` +
+    `<span class="product_Buyer"><a href="/buyer/999.html">${shop}</a></span></li>`;
+  // 元の商品は BROWN。形① M4265VC のページに、ブラックの59,122円とブラウンの130,000円が出ている
+  const page = '<ul>' + li(59122, 'Rick Owens M4265VC レザーバッグ ブラック', 'GUHADA') + li(130000, 'Rick Owens M4265VC レザーバッグ ブラウン', 'OTHERSHOP') + '</ul>';
+  const origColors = colorWordsOf('M4265VC BROWN');
+  const r = buymaSearch(page, 'M4265VC', 'Antonioli', origColors);
+  check('color×buymaSearch: 色が合う物だけ数える（最安はブラウンの130,000円）', r && r.min === 130000 && r.cnt === 1);
+  const pageBlackOnly = '<ul>' + li(59122, 'Rick Owens M4265VC レザーバッグ ブラック', 'GUHADA') + '</ul>';
+  check('color×buymaSearch: 色が合う物が無ければ null（＝確かめられなかった）', buymaSearch(pageBlackOnly, 'M4265VC', 'Antonioli', origColors) === null);
+  check('color×buymaSearch: origColors を渡さなければ従来どおり全部数える', buymaSearch(page, 'M4265VC', 'Antonioli').min === 59122);
+  const rc = await recheckForm1({ sku: 'M4265VC BROWN', check: async () => ({ st: 200, body: pageBlackOnly }),
+    parse: (b, f) => buymaSearch(b, f, 'Antonioli', origColors) });
+  check('color×recheck: 色違いしか出なければ unknown', rc.kind === 'unknown');
+  const rc2 = await recheckForm1({ sku: 'M4265VC BROWN', check: async () => ({ st: 200, body: page }),
+    parse: (b, f) => buymaSearch(b, f, 'Antonioli', origColors) });
+  check('color×recheck: 色が合う競合は found で最安130,000円', rc2.kind === 'found' && rc2.result.min === 130000);
 }
 
 console.log(ng ? `\n失敗 ${ng} 件` : '\n全部合格');
