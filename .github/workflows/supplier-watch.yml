@@ -1,11 +1,14 @@
 name: supplier-watch
-# 変動検知（supplier-watch）の GitHub Actions 版（移行第1段・並行稼働用）。
+# 変動検知（supplier-watch）の GitHub Actions 版。
 # 置き場所: fetch-runner リポジトリの .github/workflows/supplier-watch.yml
 # コード一式は supplier-watch/ フォルダ（supplier_watch_gh.py が入口）。
 #
-# 第1段では定時（schedule）は入れない。手動実行（workflow_dispatch）で
-# 1店だけを回し、ローカル版と2日間突き合わせてから、移行手順書の条件を
-# 満たしたら schedule を有効化して全店へ広げる。
+# 2026-12-21 に全店移行（陽貴の指示で前倒し）: 定時実行（30分おき）が
+# 全店ローテーション（--shop ALL）を回す。1回の実行は予算（既定330分）
+# の範囲で accepted の古い店から順に回し、残りは次の実行が引き継ぐ。
+# concurrency で同時実行は1本に絞るため、長い実行の裏で来た定時は
+# 待ち行列に入り、切れ目なくローテーションが続く形になる。
+# 手動実行（workflow_dispatch）で shop を指定すればその店だけを回せる。
 # 形は supplier-full.yml と同じ：Workload Identity 連携（鍵なし）→
 # サービスアカウントで Drive（状態の正本）とシート（緊急タブ）へ書く。
 # 公開ログには段階マーカーと件数だけ（値段・URL・品番は出さない）。
@@ -13,13 +16,13 @@ on:
   workflow_dispatch:
     inputs:
       shop:
-        description: '対象店（並行稼働は1店だけ）'
-        default: 'BIFFI'
+        description: '対象店（空なら全店ローテーション）'
+        default: ''
       budget_min:
         description: 'この回で使う分数の上限'
-        default: '45'
-  # schedule:  # 全店拡大の段で有効化する（移行手順書 §4）
-  #   - cron: '23,53 * * * *'
+        default: '330'
+  schedule:
+    - cron: '23,53 * * * *'
 permissions:
   contents: read
   id-token: write
@@ -29,7 +32,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,9 +43,9 @@ jobs:
         with:
           workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
           service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
-      - run: python supplier-watch/supplier_watch_gh.py --shop "${{ inputs.shop || 'BIFFI' }}" --budget-min "${{ inputs.budget_min || '45' }}"
+      - run: python supplier-watch/supplier_watch_gh.py --shop "${{ inputs.shop || 'ALL' }}" --budget-min "${{ inputs.budget_min || '330' }}"
         env:
           SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
-          SUPPLIER_WATCH_FILE_IDS: '{"supplier-watch__targets.csv":"1_9txJrIHpvnrPktlH1r_WfIIgyhQhFdG","supplier-watch__state.json":"1a19NuH8QTtg-DrXsFPkaApG2-6Y1RokK","supplier-watch__runs.json":"1Ga4DyX9vcaLDIyWtWxs8vCdKXbf2jGUP","supplier-watch__diffs.jsonl":"1W60rqTIfxGDkcrKMtBSo-9voz33oLOGN","supplier-watch__accepted.json":"1CpOewm-alecBGfQIfvGKrtE6uIvKdeVH","supplier-watch__alive-github.json":"1Izo56h2iR5QjbXmsFpTK_0_RZXTqVw4D","supplier-watch__quarantine-BIFFI.json":"1P3PvGVGiv1IxDrcYYnX-Xe8WszAfcbB4"}'
+          SUPPLIER_WATCH_FILE_IDS: '{"supplier-watch__targets.csv":"1_9txJrIHpvnrPktlH1r_WfIIgyhQhFdG","supplier-watch__state.json":"1a19NuH8QTtg-DrXsFPkaApG2-6Y1RokK","supplier-watch__runs.json":"1Ga4DyX9vcaLDIyWtWxs8vCdKXbf2jGUP","supplier-watch__diffs.jsonl":"1W60rqTIfxGDkcrKMtBSo-9voz33oLOGN","supplier-watch__accepted.json":"1CpOewm-alecBGfQIfvGKrtE6uIvKdeVH","supplier-watch__alive-github.json":"1Izo56h2iR5QjbXmsFpTK_0_RZXTqVw4D","supplier-watch__quarantine-BIFFI.json":"1P3PvGVGiv1IxDrcYYnX-Xe8WszAfcbB4","supplier-watch__quarantine-ANTONIOLI.json":"1k3sYO0H-eEzmibD1OW5pGYiU0EHpvXyV","supplier-watch__quarantine-Feuille_Shop.json":"1gsSretbn_6QyycHxvOM_mgJVgYS4tTex","supplier-watch__quarantine-italist.json":"1w77-YQDBZEnOXd39E02TFGvn_4fkatKa","supplier-watch__quarantine-G_and_B.json":"14tz2jBxTgdUo_8eBBiSXNYYu5YErsnHR","supplier-watch__quarantine-nugnes1920.json":"1ojM3uvo9IIF39V9ElgIOpTzchBWimWdc","supplier-watch__quarantine-JULIAN.json":"1QH3v5cZR0Go0cn4VTuz1HptUb8tKxkCi","supplier-watch__quarantine-THEBS.json":"1vHtlUmsSTYn2VLqSgsFbDNb0_Cgd7sxF","supplier-watch__quarantine-SLAMJAM.json":"1VoTtNWLQkw5afv3UO7_DRJSduDCyzaeH","supplier-watch__quarantine-BRUNA_ROSSO.json":"150BE8e4nTOZVZyYO35gxl0Hk9_gnPcpb","supplier-watch__quarantine-SIEBENTASCHEN.json":"1-2W1l22Bg8CRGhuPCdraZ6i2it6tZ4a6","supplier-watch__quarantine-WISE_BOUTIQUE.json":"1UuPydPeeyI-i34qu1-xNC5cGigJn1oap","supplier-watch__quarantine-SNS.json":"1s64lHjh9Jxse1oT3z3sD9Sz_fyLq2G7h","supplier-watch__quarantine-SVRN.json":"1ZUAk8QDRlkQzQXts8wzw7DakAPkhkRqN","supplier-watch__quarantine-le_Noir.json":"1Xyvd4jiRptgVCCdLJ2D3cs8AcI2UwFvq"}'
           SUPPLIER_WATCH_SHEET_ID: ${{ vars.SUPPLIER_WATCH_SHEET_ID }}
           SUPPLIER_WATCH_ROOT: ${{ github.workspace }}/supplier-watch/gh-state

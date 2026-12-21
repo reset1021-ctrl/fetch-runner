@@ -1,26 +1,35 @@
 #!/usr/bin/env python3
-"""変動検知（supplier-watch）GitHub Actions 版の入口（移行第1段・並行稼働用）。
+"""変動検知（supplier-watch）GitHub Actions 版の入口。
 
 形は supplier-full の actions_entry.py と同じ:
 - 状態の正本は Drive の状態フォルダ。開始時に落とし、終わりに戻す。
 - 公開ログには段階マーカーと件数だけを出す（値段・URL・品番は出さない）。
 - 認証は Workload Identity 連携の既定認証（鍵は置かない）。
 
-1回の実行で行うこと:
+1回の実行（1店分）で行うこと:
   1. 状態ファイル（targets.csv / state.json / runs.json / stops.json /
-     diffs.jsonl / accepted.json）を Drive から作業フォルダへ落とす。
+     diffs.jsonl / accepted.json）を Drive から作業フォルダへ落とす
+     （ALL モードでは最初に1回だけ落とし、店ごとに使い回す）。
   2. 対象店の「前回 accepted の state」を控える（関門の before）。
   3. vendor/supplier_watch.py を対象店だけ実行する（作業フォルダ内で）。
+     実行が長い店では、巡回の途中でも10分ごとに「生きている印」を
+     書き直す（last_ok_at が進み続けるように）。
   4. おかしさの関門（sanity_gate.py）で今回の結果を判定する。
      - 通れば: state 等を Drive へ戻し、accepted.json のその店を進める。
      - 当たれば: 本体 state は戻さない（前回 accepted のまま）。
        今回の state は記録用に quarantine 名で Drive へ置き、
-       緊急タブ（設定時）へ異常の行を書く。
+       緊急タブ（設定時）へ異常の行を書く。作業フォルダ内の state 等は
+       実行前の控えへ戻す（ALL モードで次の店へ汚染を持ち越さない）。
   5. どちらの場合も「生きている印」（supplier-watch__alive-github.json）を
      Drive へ書く。last_ok_at は巡回が書いた alive.json の値をそのまま使う。
+  6. 予算を使い切って巡回を打ち切った場合は、その店は失敗として扱い、
+     state は戻さず accepted も進めない（印だけは書く）。
 
 使い方:
   python3 supplier_watch_gh.py --shop BIFFI [--budget-min 45] [--dry-run]
+  python3 supplier_watch_gh.py --shop ALL [--budget-min 330]
+    ALL は全店ローテーション: accepted.json の古い店から順に回し、
+    予算が尽きたら次の実行へ持ち越す（定時実行の正本はこちら）。
   --dry-run は Drive へ何も書かず、関門の判定だけをマーカーで出す
   （作業フォルダに状態が既にある前提のテスト用）。
 
@@ -32,11 +41,13 @@
   SUPPLIER_WATCH_ROOT             作業フォルダ（既定: ./gh-state）
 """
 import argparse
+import csv
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,6 +58,14 @@ JST = timezone(timedelta(hours=9))
 STATE_FILES = ["targets.csv", "state.json", "runs.json", "stops.json",
                "diffs.jsonl", "accepted.json"]
 STAMP_NAME = "supplier-watch__alive-github.json"
+# 関門で弾かれた時に作業フォルダへ戻す対象（店の実行前の控えを取る）。
+# stops.json は当日停止の安全記録なので戻さない（単店モードで Drive へ
+# 戻さないのと同じ扱いを、作業フォルダ内でも維持する）。
+SNAPSHOT_FILES = ["state.json", "diffs.jsonl", "runs.json"]
+# 巡回中に印を書き直す間隔（秒）。読み手の閾値30分より十分短く置く。
+STAMP_REFRESH_SEC = 600
+# ALL モードで次の店を始めるのに必要な残り予算（秒）。
+MIN_SHOP_BUDGET_SEC = 480
 
 
 def now_iso():
@@ -136,7 +155,6 @@ class Drive:
         一括アップロードが BrokenPipe で落ち、印まで書けなかった実績への
         対処。再試行は最大3回、間隔は少しずつ広げる。
         """
-        import time
         from googleapiclient.http import MediaFileUpload
         size = os.path.getsize(local_path)
         resumable = size > 256 * 1024
@@ -203,9 +221,209 @@ def build_stamp(alive, gate, shop, stamp_at):
     }
 
 
+def rotation_order(targets_path, accepted):
+    """全店ローテーションの順番（純粋関数）。
+
+    targets.csv の「出品中」行（URL あり）に出てくる店を、初出順を土台に:
+      1. accepted に無い店（まだ GitHub 側で通っていない店）を先に
+      2. 次に accepted の時刻が古い店から
+    の順で返す。
+    """
+    shops = []
+    try:
+        with open(targets_path, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                if r.get("source") != "出品中":
+                    continue
+                if not (r.get("supplier_url") or "").strip():
+                    continue
+                s = r.get("shop") or ""
+                if s and s not in shops:
+                    shops.append(s)
+    except Exception:
+        return []
+    accepted = accepted or {}
+
+    def key(item):
+        idx, shop = item
+        at = (accepted.get(shop) or {}).get("at") or ""
+        return (0, "", idx) if not at else (1, at, idx)
+
+    return [s for _, s in sorted(enumerate(shops), key=key)]
+
+
+def _snapshot(root):
+    snap = {}
+    for name in SNAPSHOT_FILES:
+        p = os.path.join(root, name)
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                snap[name] = f.read()
+    return snap
+
+
+def _restore(root, snap):
+    for name, data in snap.items():
+        with open(os.path.join(root, name), "wb") as f:
+            f.write(data)
+
+
+def _write_stamp(drive, folder_id, root, shop, gate=None):
+    """印を Drive へ書く。戻り値は成功したかどうか。"""
+    alive = load_json(os.path.join(root, "alive.json"), {})
+    stamp = build_stamp(alive, gate, shop, now_iso())
+    stamp_path = os.path.join(root, "stamp.json")
+    with open(stamp_path, "w", encoding="utf-8") as f:
+        json.dump(stamp, f, ensure_ascii=False)
+    try:
+        drive.upload(folder_id, STAMP_NAME, stamp_path)
+        marker(stage="stamp", ok=True, shop=shop,
+               last_ok_at=stamp["last_ok_at"])
+        return True
+    except Exception as e:
+        marker(stage="stamp", ok=False, shop=shop, why=str(e)[:80])
+        return False
+
+
+def _run_patrol(root, shop, budget_sec, drive, folder_id, dry_run):
+    """vendor の巡回を子プロセスで回す。戻り: (returncode, timed_out)。
+
+    実行中は STAMP_REFRESH_SEC ごとに印を書き直し、Drive 上の
+    last_ok_at が長い店でも進み続けるようにする（dry-run では書かない）。
+    予算を使い切ったら子プロセスを止めて timed_out=True を返す。
+    """
+    out_path = os.path.join(root, "run-output.log")
+    with open(out_path, "w", encoding="utf-8") as out:
+        proc = subprocess.Popen(
+            [sys.executable, "supplier_watch.py", "--shop", shop,
+             "--source", "出品中", "--force"],
+            cwd=root, stdout=out, stderr=subprocess.STDOUT, text=True)
+        started = time.time()
+        last_refresh = started
+        timed_out = False
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                break
+            now = time.time()
+            if now - started > budget_sec:
+                timed_out = True
+                proc.kill()
+                rc = proc.wait()
+                break
+            if (drive is not None and not dry_run
+                    and now - last_refresh >= STAMP_REFRESH_SEC):
+                last_refresh = now
+                _write_stamp(drive, folder_id, root, shop)
+            time.sleep(5)
+    return rc, timed_out
+
+
+def run_one_shop(drive, folder_id, sheet_id, root, shop, budget_sec,
+                 dry_run=False):
+    """1店分の実行（ダウンロード済みの作業フォルダが前提）。
+
+    戻り: {"shop", "accepted", "ok", "timed_out"}
+      ok は「巡回が正常終了し、戻す処理まで失敗が無かった」こと。
+    """
+    state_path = os.path.join(root, "state.json")
+    snap = _snapshot(root)
+
+    # before（前回 accepted の state から対象店分）
+    before = shop_items(load_json(state_path, {}), shop)
+
+    # 巡回（対象店だけ・出品中）
+    marker(stage="run", shop=shop)
+    rc, timed_out = _run_patrol(root, shop, budget_sec, drive, folder_id,
+                                dry_run)
+    alive = load_json(os.path.join(root, "alive.json"), {})
+    marker(stage="run-done", shop=shop, rc=rc, timed_out=timed_out,
+           processed=alive.get("processed", 0), ok=alive.get("ok", 0),
+           unknown=alive.get("unknown", 0))
+
+    if timed_out:
+        # 予算切れの打ち切り: state は進めない。印だけ書いて失敗として返す。
+        _restore(root, snap)
+        if dry_run:
+            marker(stage="dry-run", shop=shop, stamp_written=False)
+        else:
+            _write_stamp(drive, folder_id, root, shop)
+        marker(stage="timeout", shop=shop)
+        return {"shop": shop, "accepted": False, "ok": False,
+                "timed_out": True}
+
+    # 関門
+    after = shop_items(load_json(state_path, {}), shop)
+    gate = evaluate_shop(before, after, shop)
+    marker(stage="gate", shop=shop, accepted=gate["accepted"],
+           hits=[h["gate"] for h in gate["hits"]],
+           n_before=gate["metrics"]["n_before"],
+           n_after=gate["metrics"]["n_after"])
+
+    if dry_run:
+        marker(stage="dry-run", shop=shop, stamp_written=False)
+        return {"shop": shop, "accepted": gate["accepted"],
+                "ok": rc == 0, "timed_out": False}
+
+    # 印は最初に書く（検知の要が止まらないように。2026-12-21 の初回実行で
+    # 隔離アップロードの失敗に巻き込まれて印が書けなかった実績への対処）。
+    upload_failed = False
+    if not _write_stamp(drive, folder_id, root, shop, gate):
+        upload_failed = True
+
+    # 戻す（関門を通った時だけ本体 state を進める）
+    if gate["accepted"]:
+        accepted = load_json(os.path.join(root, "accepted.json"), {})
+        stamp = build_stamp(alive, gate, shop, now_iso())
+        accepted[shop] = {"at": now_iso(),
+                          "last_ok_at": stamp["last_ok_at"]}
+        with open(os.path.join(root, "accepted.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump(accepted, f, ensure_ascii=False)
+        for name in STATE_FILES:
+            p = os.path.join(root, name)
+            if os.path.exists(p):
+                try:
+                    drive.upload(folder_id, f"supplier-watch__{name}", p)
+                except Exception as e:
+                    upload_failed = True
+                    marker(stage="upload", ok=False, shop=shop, file=name,
+                           why=str(e)[:80])
+        marker(stage="upload", shop=shop, accepted=True)
+    else:
+        # 隔離ファイルは店ごとの固定名（更新で使い回す）。日付入りの新規作成は
+        # 状態フォルダ側でサービスアカウントの作成が 403 になるため。
+        # 中身がどの実行の物かは accepted.json と実行ログで追える。
+        qname = f"supplier-watch__quarantine-{shop}.json"
+        try:
+            drive.upload(folder_id, qname, state_path)
+        except Exception as e:
+            upload_failed = True
+            marker(stage="upload", ok=False, shop=shop, file=qname,
+                   why=str(e)[:80])
+        if sheet_id:
+            detail = "; ".join(
+                f"{h['gate']}={h['value']} (線 {h['threshold']})"
+                for h in gate["hits"])
+            try:
+                drive.append_sheet_row(sheet_id, "緊急", [
+                    now_iso(), shop, "sanity_gate",
+                    f"変動検知GitHub版：関門で停止中。{detail}"])
+            except Exception as e:
+                marker(stage="alert", ok=False, shop=shop,
+                       why=str(e)[:80])
+        marker(stage="upload", shop=shop, accepted=False, quarantine=qname)
+        # 弾かれた結果を次の店へ持ち越さない（作業フォルダを実行前へ戻す）。
+        _restore(root, snap)
+
+    return {"shop": shop, "accepted": gate["accepted"],
+            "ok": rc == 0 and not upload_failed, "timed_out": False}
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--shop", required=True, help="対象店（並行稼働は1店だけ）")
+    ap.add_argument("--shop", required=True,
+                    help="対象店（ALL で全店ローテーション）")
     ap.add_argument("--budget-min", type=int, default=45)
     ap.add_argument("--dry-run", action="store_true",
                     help="Drive へ書かない（判定だけ）")
@@ -236,94 +454,36 @@ def main():
         shutil.copy(os.path.join(HERE, "vendor", name),
                     os.path.join(root, name))
 
-    # 2) before（前回 accepted の state から対象店分）
-    state_path = os.path.join(root, "state.json")
-    before = shop_items(load_json(state_path, {}), args.shop)
+    if args.shop != "ALL":
+        r = run_one_shop(drive, folder_id, sheet_id, root, args.shop,
+                         args.budget_min * 60, dry_run=args.dry_run)
+        return 0 if r["ok"] else 1
 
-    # 3) 巡回（対象店だけ・出品中）
-    marker(stage="run", shop=args.shop)
-    proc = subprocess.run(
-        [sys.executable, "supplier_watch.py", "--shop", args.shop,
-         "--source", "出品中", "--force"],
-        cwd=root, timeout=args.budget_min * 60,
-        capture_output=True, text=True)
-    with open(os.path.join(root, "run-output.log"), "w", encoding="utf-8") as f:
-        f.write(proc.stdout or "")
-        f.write("\n--- stderr ---\n")
-        f.write(proc.stderr or "")
-    alive = load_json(os.path.join(root, "alive.json"), {})
-    marker(stage="run-done", rc=proc.returncode,
-           processed=alive.get("processed", 0), ok=alive.get("ok", 0),
-           unknown=alive.get("unknown", 0))
-
-    # 4) 関門
-    after = shop_items(load_json(state_path, {}), args.shop)
-    gate = evaluate_shop(before, after, args.shop)
-    marker(stage="gate", accepted=gate["accepted"],
-           hits=[h["gate"] for h in gate["hits"]],
-           n_before=gate["metrics"]["n_before"],
-           n_after=gate["metrics"]["n_after"])
-
-    stamp = build_stamp(alive, gate, args.shop, now_iso())
-    if args.dry_run:
-        marker(stage="dry-run", stamp_written=False)
-        return 0 if proc.returncode == 0 else 1
-
-    # 印は最初に書く（検知の要が止まらないように。2026-12-21 の初回実行で
-    # 隔離アップロードの失敗に巻き込まれて印が書けなかった実績への対処）。
-    stamp_path = os.path.join(root, "stamp.json")
-    with open(stamp_path, "w", encoding="utf-8") as f:
-        json.dump(stamp, f, ensure_ascii=False)
-    upload_failed = False
-    try:
-        drive.upload(folder_id, STAMP_NAME, stamp_path)
-        marker(stage="stamp", ok=True, last_ok_at=stamp["last_ok_at"])
-    except Exception as e:
-        upload_failed = True
-        marker(stage="stamp", ok=False, why=str(e)[:80])
-
-    # 5) 戻す（関門を通った時だけ本体 state を進める）
-    if gate["accepted"]:
-        accepted = load_json(os.path.join(root, "accepted.json"), {})
-        accepted[args.shop] = {"at": now_iso(),
-                               "last_ok_at": stamp["last_ok_at"]}
-        with open(os.path.join(root, "accepted.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump(accepted, f, ensure_ascii=False)
-        for name in STATE_FILES:
-            p = os.path.join(root, name)
-            if os.path.exists(p):
-                try:
-                    drive.upload(folder_id, f"supplier-watch__{name}", p)
-                except Exception as e:
-                    upload_failed = True
-                    marker(stage="upload", ok=False, file=name,
-                           why=str(e)[:80])
-        marker(stage="upload", accepted=True)
-    else:
-        # 隔離ファイルは店ごとの固定名（更新で使い回す）。日付入りの新規作成は
-        # 状態フォルダ側でサービスアカウントの作成が 403 になるため。
-        # 中身がどの実行の物かは accepted.json と実行ログで追える。
-        qname = f"supplier-watch__quarantine-{args.shop}.json"
-        try:
-            drive.upload(folder_id, qname, state_path)
-        except Exception as e:
-            upload_failed = True
-            marker(stage="upload", ok=False, file=qname,
-                   why=str(e)[:80])
-        if sheet_id:
-            detail = "; ".join(
-                f"{h['gate']}={h['value']} (線 {h['threshold']})"
-                for h in gate["hits"])
-            try:
-                drive.append_sheet_row(sheet_id, "緊急", [
-                    now_iso(), args.shop, "sanity_gate",
-                    f"変動検知GitHub版：関門で停止中。{detail}"])
-            except Exception as e:
-                marker(stage="alert", ok=False, why=str(e)[:80])
-        marker(stage="upload", accepted=False, quarantine=qname)
-
-    return 0 if (proc.returncode == 0 and not upload_failed) else 1
+    # 全店ローテーション
+    accepted = load_json(os.path.join(root, "accepted.json"), {})
+    order = rotation_order(os.path.join(root, "targets.csv"), accepted)
+    if not order:
+        marker(stage="rotation", ok=False, why="no shops in targets")
+        return 2
+    marker(stage="rotation", shops=len(order))
+    deadline = time.time() + args.budget_min * 60
+    results = []
+    for shop in order:
+        remaining = deadline - time.time()
+        if results and remaining < MIN_SHOP_BUDGET_SEC:
+            marker(stage="rotation", budget_out=True,
+                   done=len(results), left=len(order) - len(results))
+            break
+        r = run_one_shop(drive, folder_id, sheet_id, root, shop,
+                         max(60, int(remaining)), dry_run=args.dry_run)
+        results.append(r)
+        if r["timed_out"]:
+            break
+    ok_any = any(r["accepted"] and r["ok"] for r in results)
+    marker(stage="rotation-done", done=len(results),
+           accepted=sum(1 for r in results if r["accepted"]),
+           shops=len(order))
+    return 0 if ok_any else 1
 
 
 if __name__ == "__main__":
