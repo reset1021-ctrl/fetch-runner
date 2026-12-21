@@ -214,6 +214,80 @@ export function colorKept(entries, origColors, textOf) {
   return entries.filter(e => colorWordsOf(textOf(e)).some(c => origColors.includes(c)));
 }
 
+// --- 色の欄で照らす段（2026-12-21 Claude決定） ---
+// 形①の検索ページに競合は出るのに、競合のタイトルに色の語が無く色が合うか確かめられない物が
+// 取得した物の29.2%（888件）あった。その競合の商品ページには、購入の色・サイズ選択の土台になる
+// 構造化データ（React部品「ShippingMethods」の JSON、その中の colorSizes）に色の欄が入っていて、
+// 静的HTMLのまま取得できる（実ページ3件＋実ケース1件で確認済み。詳細は
+// form1-colorfield-2026-12-21.md）。ここではその色の欄の値を取り、タイトルと同じ色の対応表・
+// 正規化（colorWordsOf）で照らす。欄が取れない・解釈できない場合は「合わない」ではなく
+// 「確かめられない」のまま倒す（推測で found にしない）。
+
+// 商品ページのHTMLから色の欄の色（代表形の配列）を取り出す。
+// 戻り値： 色の欄が見つからなければ null／欄はあるが色の語が読み取れなければ []／読み取れれば色の配列。
+export function colorFieldColors(html) {
+  if (typeof html !== 'string' || !html) return null;
+  // まず "colorSizes":[...] の配列だけを、括弧の対応を取りながら切り出して読む
+  let arr = null;
+  const at = html.indexOf('"colorSizes"');
+  if (at >= 0) {
+    const open = html.indexOf('[', at);
+    if (open >= 0) {
+      let depth = 0, inStr = false, esc = false, end = -1;
+      for (let i = open; i < html.length; i++) {
+        const ch = html[i];
+        if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+        if (ch === '"') inStr = true;
+        else if (ch === '[' || ch === '{') depth++;
+        else if (ch === ']' || ch === '}') { depth--; if (depth === 0) { end = i; break; } }
+      }
+      if (end > open) { try { arr = JSON.parse(html.slice(open, end + 1)); } catch { arr = null; } }
+    }
+  }
+  // 駄目なら ShippingMethods 部品の JSON 全体を読んで colorSizes を取る
+  if (!Array.isArray(arr)) {
+    const m = html.match(/data-component-name="ShippingMethods"[^>]*>([\s\S]*?)<\/script>/);
+    if (m) { try { const j = JSON.parse(m[1]); if (j && Array.isArray(j.colorSizes)) arr = j.colorSizes; } catch { /* 解釈できない */ } }
+  }
+  if (!Array.isArray(arr)) return null;
+  const colors = [];
+  for (const cs of arr) {
+    const c = (cs && cs.color) || {};
+    // 出品者が入れた色名（name）と、BUYMAの色の分類（master_name／master_english_name）を
+    // まとめてタイトルと同じ規則で読む。色名が番号だけの物は分類の方が拾う。
+    const words = colorWordsOf([c.name, c.master_name, c.master_english_name].filter(x => typeof x === 'string').join(' '));
+    for (const w of words) if (!colors.includes(w)) colors.push(w);
+  }
+  return colors;
+}
+
+// タイトルで色が合わなかった競合を、商品ページの色の欄で照らし直す。
+// rivals: 競合の配列（全件を順に開く）／origColors: 元の商品の色（代表形）
+// urlOf(rival): 商品ページのURL。空なら開けないので飛ばす
+// fetchPage(url): { st, body } を返す取得関数（呼び出し側の取得部品をそのまま使う）
+// pace: 取得の前に1回呼ぶ（呼び出し側の pace と同じカウンタで数える）
+// 戻り値 { kept, stop }： kept は色の欄で色が合った競合。stop は 403／429 が出た時のその値
+// （呼び出し側の当日停止に乗せるため。0 は停止なし）。
+// 色の欄が取れない・欄が無い・解釈できない・取得失敗の競合は kept に入れない（unknown のまま）。
+// 環境変数 PRESENCE_FORM1_COLORFIELD=off でこの段そのものを無効化できる。
+export async function colorFieldKept(rivals, origColors, { urlOf, fetchPage, pace } = {}) {
+  const kept = [];
+  if (process.env.PRESENCE_FORM1_COLORFIELD === 'off') return { kept, stop: 0 };
+  if (!origColors || !origColors.length || typeof fetchPage !== 'function' || typeof urlOf !== 'function') return { kept, stop: 0 };
+  for (const r of rivals || []) {
+    const url = urlOf(r);
+    if (!url) continue;
+    if (pace) await pace();
+    let g = null;
+    try { g = await fetchPage(url); } catch { g = null; }
+    if (g && (g.st === 403 || g.st === 429)) return { kept, stop: g.st };
+    if (!g || g.st !== 200 || !g.body) continue;   // 取得失敗は記録せず unknown に倒す（既存の流儀）
+    const cols = colorFieldColors(g.body);
+    if (cols && cols.some(c => origColors.includes(c))) kept.push(r);
+  }
+  return { kept, stop: 0 };
+}
+
 // 元の形の競合と、形①で色が合った競合を1つの一覧にまとめる（同じ出品は重ねて数えない）。
 // 元の形で競合がいた物も形①で確かめる規則変更（2026-12-21）で、両方の中で一番安い物を
 // その物の最安とするための部品。keyOf(entry) は同じ出品に同じ値を返す関数、
@@ -240,6 +314,8 @@ export function unionRivals(a, b, keyOf, priceOf) {
 //   { kind: 'stop',     st, f1, rule }          403/429 → 呼び出し側の当日停止の決めに従う
 // parse が null を返すのは「ページを解釈できない」場合と「競合は出たが色が合う物が無い」場合の両方で、
 // どちらも unknown（確かめられなかった）に合流する。
+// parse は非同期でもよい（色の欄で照らす段が追加取得をするため）。parse が { stop: 403|429 } を
+// 返したら、追加取得の途中で止められた合図として kind: 'stop' を返す。
 export async function recheckForm1({ sku, check, parse, pace }) {
   const { f, rule } = form1Of(sku);
   if (!f || N(f) === N(sku)) {
@@ -255,8 +331,9 @@ export async function recheckForm1({ sku, check, parse, pace }) {
   if (g.st === 403 || g.st === 429) return { kind: 'stop', st: g.st, f1: f, rule };
   if (g.st === 404) return { kind: 'none', st: g.st, f1: f, rule };
   if (g.st !== 200) return { kind: 'unknown', st: g.st, f1: f, rule };
-  const p = parse(g.body, f);
+  const p = await parse(g.body, f);
   if (p === null || p === undefined) return { kind: 'unknown', st: g.st, f1: f, rule };
+  if (p.stop === 403 || p.stop === 429) return { kind: 'stop', st: p.stop, f1: f, rule };
   if (p.cnt > 0) return { kind: 'found', st: g.st, f1: f, rule, result: p };
   return { kind: 'none', st: g.st, f1: f, rule };
 }

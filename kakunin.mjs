@@ -5,7 +5,7 @@
 // 原価などの中身は記録（ログ）に出さない（公開リポジトリのため）。件数だけ出す。
 import { append, readRange } from './sheets.mjs';
 import { decide, N } from './send-queue.mjs';
-import { recheckForm1, colorWordsOf, colorKept, unionRivals } from './form1.mjs';
+import { recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldKept } from './form1.mjs';
 const MY_BUYER = '12885206';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -16,6 +16,8 @@ async function get(url) {
     return { st: r.status, body: r.status === 200 ? await r.text() : '' };
   } catch (e) { return { st: e.name === 'TimeoutError' ? 'timeout' : 'err', body: '' }; }
 }
+// 商品ページ等の取得はこの部品を入口間で共有する（色の欄で照らす段の追加取得にも使う）
+export { get as fetchBuymaPage };
 // 色番号などを省いて書いた、同じ品番らしい出品か（12/16 GUCCI 837280AAE38 5753 を最安と数えたが、837280AAE38 とだけ書いた安い出品があった）。
 // 続きに別の色番号が書いてある物は、色違いなので数えない
 export function shortCode(txt, code) {
@@ -36,7 +38,8 @@ export function buymaSearch(html, code, brand, origColors) {
     const tag = (b.match(/<div[^>]*class="product_img[^"]*"[^>]*>/) || [])[0]; if (!tag) continue;
     const at = k => (tag.match(new RegExp('\\s' + k + '="([^"]*)"')) || [])[1] || '', p = Number(at('price')), bu = b.match(/class="product_Buyer">\s*<a[^>]*href="\/buyer\/(\d+)[^"]*"[^>]*>([^<]+)</) || []; if (!p || bu[1] === MY_BUYER) continue;
     const inName = N(dec(at('syo_name')).normalize('NFKC')).includes(key); if (!inName && brand && key.length < 10 && !sameBrand(at('brand_name'), brand)) continue;
-    xs.push({ p, shop: bu[2] ? dec(bu[2]).trim() : '', same: { ok: true, reason: '品番・ブランド一致' }, nm: dec(at('syo_name')) });
+    const idm = b.match(/item-id="(\d+)"/) || b.match(/\/item\/(\d+)\//);
+    xs.push({ p, shop: bu[2] ? dec(bu[2]).trim() : '', same: { ok: true, reason: '品番・ブランド一致' }, nm: dec(at('syo_name')), id: idm ? idm[1] : '' });
   }
   // 形①の時だけ（origColors が渡された時）: 色が元の商品と合う物だけを数える。
   // 競合が出たのに色が合う物が1件も無ければ null を返す（呼び出し側は「確かめられなかった」にする）
@@ -50,6 +53,22 @@ export function buymaSearch(html, code, brand, origColors) {
   xs.sort((a, b) => a.p - b.p);
   return xs.length ? { min: xs[0].p, cnt: xs.length, shop: xs[0].shop, same: xs[0].same, near: V2, list: xs } : { min: '', cnt: 0, shop: '', same: { ok: false, reason: '競合なし' }, near: V2, list: [] };
 }
+// 色の欄で照らす段（buymaSearch がタイトルの色で全落ちして null を返した時だけ使う）。
+// 色で絞らない全競合を取り直し、各競合の商品ページの色の欄で照らす。
+// 戻り値： 色の欄で合う競合があれば buymaSearch と同じ形の結果／無ければ null（＝確かめられなかった）／
+// 追加取得で 403・429 が出たら { stop: その値 }（recheckForm1 が当日停止に乗せる）。
+export async function colorFieldFallback(html, code, brand, origColors, { fetchPage, pace } = {}) {
+  const all = buymaSearch(html, code, brand);
+  if (!all.cnt) return null;
+  const cf = await colorFieldKept(all.list, origColors, {
+    urlOf: x => x.id ? `https://www.buyma.com/item/${x.id}/` : '',
+    fetchPage: fetchPage || get, pace });
+  if (cf.stop) return { stop: cf.stop };
+  if (!cf.kept.length) return null;
+  const kept = cf.kept.slice().sort((a, b) => a.p - b.p);
+  return { min: kept[0].p, cnt: kept.length, shop: kept[0].shop, same: kept[0].same, near: V2, list: kept };
+}
+
 // 元の形の結果と、形①で色が合った競合の結果を合わせる（同じ出品は重ねて数えず、
 // 両方の中で一番安い物を最安とする。2026-12-21 Claude検証の規則変更）
 export function mergeSearchResults(r, f1r) {
@@ -100,7 +119,13 @@ export async function kakunin(RAW, say, leftMs) {
       const hadRivals = !!(r && r.cnt);
       const rc = await recheckForm1({ sku: c, pace: () => sleep(2500),
         check: f => get(`https://www.buyma.com/r/${encodeURIComponent(f)}/`),
-        parse: (b, f) => buymaSearch(b, f, t && t.brand, colorWordsOf(c + ' ' + (t && t.name || ''))) });
+        parse: async (b, f) => {
+          const oc = colorWordsOf(c + ' ' + (t && t.name || ''));
+          const r1 = buymaSearch(b, f, t && t.brand, oc);
+          if (r1) return r1;
+          // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）
+          return await colorFieldFallback(b, f, t && t.brand, oc, { fetchPage: get, pace: () => sleep(2500) });
+        } });
       if (rc.kind === 'stop') { why = `BUYMA が ${rc.st} → 止めた（迂回しない）`; break; }
       if (hadRivals) {
         if (rc.kind === 'found') { f1.merged++; r = mergeSearchResults(r, rc.result); }

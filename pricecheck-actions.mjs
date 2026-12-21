@@ -17,7 +17,7 @@
 //   (人が状態タブの「停止」を「いいえ」に戻すまで)。
 // - 止まらずに対象を回り切った回があれば、連続停止日数は 0 に戻る。
 import fs from 'node:fs';
-import { recheckForm1, colorWordsOf, colorKept, unionRivals } from './form1.mjs';
+import { recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldKept } from './form1.mjs';
 
 const SHEET = process.env.SHEET_ID;
 const MAX_MIN = Number(process.env.MAX_MIN || 50);
@@ -82,7 +82,8 @@ function parse(html, code, brand, origColors) {
     const t = N(txt); if (br && !t.includes(br)) continue;
     if (key && t.includes(key)) {
       const sm = b.match(/<a href="\/buyer\/\d+\.html">([^<]*)<\/a>/);
-      prices.push({ p: +m[1].replace(/,/g, ''), shop: sm ? sm[1].replace(/&amp;/g, '&').trim() : '', txt });
+      const idm = b.match(/item-id="(\d+)"/) || b.match(/\/item\/(\d+)\//);
+      prices.push({ p: +m[1].replace(/,/g, ''), shop: sm ? sm[1].replace(/&amp;/g, '&').trim() : '', txt, id: idm ? idm[1] : '' });
     }
   }
   // 形①の時だけ（origColors が渡された時）: 色が元の商品と合う物だけを数える。
@@ -116,7 +117,21 @@ async function fetchOne(target) {
   if (!(g.st === 404 || g.st === 200)) return { st: g.st, r: r0 };
   const rc = await recheckForm1({ sku: target[1], pace: () => sleep(BASE_PACE_MS),
     check: f => get(`https://www.buyma.com/r/${encodeURIComponent(f)}/`),
-    parse: (b, f) => parse(b, f, target[3], colorWordsOf(target[1])) });
+    parse: async (b, f) => {
+      const oc = colorWordsOf(target[1]);
+      const r1 = parse(b, f, target[3], oc);
+      if (r1) return r1;
+      // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）
+      const all = parse(b, f, target[3]);
+      if (!all.cnt) return null;
+      const cf = await colorFieldKept(all.list, oc, {
+        urlOf: x => x.id ? `https://www.buyma.com/item/${x.id}/` : '',
+        fetchPage: get, pace: () => sleep(BASE_PACE_MS) });
+      if (cf.stop) return { stop: cf.stop };
+      if (!cf.kept.length) return null;
+      const kept = cf.kept.slice().sort((a, b2) => a.p - b2.p);
+      return { min: kept[0].p, cnt: kept.length, shop: kept[0].shop, list: kept };
+    } });
   if (rc.kind === 'stop') return { st: rc.st, r: r0 };
   if (r0.cnt > 0) {
     if (rc.kind === 'found') return { st: g.st, r: mergeParse(r0, rc.result) };

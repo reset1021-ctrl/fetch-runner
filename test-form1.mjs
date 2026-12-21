@@ -3,8 +3,8 @@
 // 背景：元の形で「競合なし（404／検索0件）」だった物の半数が形①では競合がいた
 // （抜き出し検証2回・各10件中5件）。形①の生成規則は検証スクリプトの正本と同一であること、
 // 確かめ直しの分岐（見つけた／なし／作れない／確かめられなかった／停止）が仕様どおりであることを確かめる。
-import { form1Of, recheckForm1, colorWordsOf, colorKept, unionRivals } from './form1.mjs';
-import { buymaSearch, mergeSearchResults } from './kakunin.mjs';
+import { form1Of, recheckForm1, colorWordsOf, colorKept, unionRivals, colorFieldColors, colorFieldKept } from './form1.mjs';
+import { buymaSearch, mergeSearchResults, colorFieldFallback } from './kakunin.mjs';
 
 let ng = 0;
 const check = (name, ok) => { console.log((ok ? 'ok  ' : 'NG  ') + name); if (!ok) ng++; };
@@ -285,6 +285,87 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   check('色の穴: シャツ 黒 → BLACK（前後が区切り）', JSON.stringify(colorWordsOf('シャツ 黒')) === '["BLACK"]');
   check('色の穴: バッグ 茶系 → BROWN（系が続く）', JSON.stringify(colorWordsOf('バッグ 茶系')) === '["BROWN"]');
   check('色の穴: バッグ 赤 → RED（前後が区切り）', JSON.stringify(colorWordsOf('バッグ 赤')) === '["RED"]');
+}
+
+// --- 色の欄で照らす段（2026-12-21 Claude決定。商品ページの構造化データ＝ShippingMethods の colorSizes） ---
+{
+  const itemPage = cs => '<html><body><script class="js-react-on-rails-component" data-component-name="ShippingMethods" data-dom-id="x" type="application/json">' +
+    JSON.stringify({ isSmartPhone: false, colorSizes: cs }) + '</script></body></html>';
+  const csOf = (name, master_name, master_english_name, size = 'M') => ({ color: { id: 1, name, master_name, master_english_name }, is_buyable: true, size: { name: size } });
+  // 実ページの形：色名が番号だけ（0474）でも、BUYMAの色の分類（master）で拾える
+  check('色の欄: 色名が番号だけでも分類で WHITE', JSON.stringify(colorFieldColors(itemPage([csOf('0474', 'ホワイト（白）系', 'white')]))) === '["WHITE"]');
+  check('色の欄: Black／ブラック（黒）系 → BLACK', JSON.stringify(colorFieldColors(itemPage([csOf('Black', 'ブラック（黒）系', 'black')]))) === '["BLACK"]');
+  check('色の欄: ブルー（青）系 → BLUE', JSON.stringify(colorFieldColors(itemPage([csOf('Blue', 'ブルー（青）系', 'blue')]))) === '["BLUE"]');
+  // 複数色の出品は全色を返す
+  check('色の欄: 複数色は全色', JSON.stringify(colorFieldColors(itemPage([csOf('ブラック', 'ブラック（黒）系', 'black'), csOf('ブラウン', 'ブラウン系', 'brown', 'L')]))) === '["BLACK","BROWN"]');
+  // 修飾語つきはタイトルと同じ規則（ダークブラウンは BROWN と合わない）
+  check('色の欄: ダークブラウン系 は DARK:BROWN', JSON.stringify(colorFieldColors(itemPage([csOf('ダークブラウン', 'ダークブラウン系', '')]))) === '["DARK:BROWN"]');
+  // 欄が無い・壊れている・色の語が無い
+  check('色の欄: colorSizes が無ければ null', colorFieldColors('<html><body>商品ページ</body></html>') === null);
+  check('色の欄: JSONが壊れていれば null', colorFieldColors('<script data-component-name="ShippingMethods" type="application/json">{broken</script>') === null);
+  check('色の欄: 欄はあるが色の語が無ければ []', JSON.stringify(colorFieldColors(itemPage([csOf('0474', 'その他', '')]))) === '[]');
+  check('色の欄: 空文字・null は null', colorFieldColors('') === null && colorFieldColors(null) === null);
+
+  // 照らす段そのもの（取得は差し替え）
+  const rivals = [{ id: '111', p: 5000 }, { id: '222', p: 3000 }, { id: '', p: 1000 }];
+  const pages = {
+    'https://www.buyma.com/item/111/': { st: 200, body: itemPage([csOf('ブラウン', 'ブラウン系', 'brown')]) },
+    'https://www.buyma.com/item/222/': { st: 200, body: itemPage([csOf('ブラック', 'ブラック（黒）系', 'black')]) },
+  };
+  let paceCnt = 0, fetchCnt = 0;
+  const cf = await colorFieldKept(rivals, ['BROWN'], { urlOf: r => r.id ? `https://www.buyma.com/item/${r.id}/` : '',
+    fetchPage: async u => { fetchCnt++; return pages[u]; }, pace: async () => { paceCnt++; } });
+  check('色の欄で照らす: 色が合う競合だけ残る', cf.kept.length === 1 && cf.kept[0].id === '111' && cf.stop === 0);
+  check('色の欄で照らす: URLが無い競合は開かず、pace は取得の前に毎回', fetchCnt === 2 && paceCnt === 2);
+  // 欄なし・取得失敗は unknown のまま（kept に入れない）
+  const cf2 = await colorFieldKept([{ id: '333' }, { id: '444' }], ['BROWN'], { urlOf: r => `https://www.buyma.com/item/${r.id}/`,
+    fetchPage: async u => u.includes('333') ? { st: 200, body: '<html>欄なし</html>' } : { st: 'err', body: '' } });
+  check('色の欄で照らす: 欄なし・取得失敗は残らない', cf2.kept.length === 0 && cf2.stop === 0);
+  // 403 は当日停止の合図として返す
+  const cf3 = await colorFieldKept([{ id: '555' }], ['BROWN'], { urlOf: r => `https://www.buyma.com/item/${r.id}/`,
+    fetchPage: async () => ({ st: 403, body: '' }) });
+  check('色の欄で照らす: 403 は stop として返す', cf3.stop === 403 && cf3.kept.length === 0);
+  // 無効化スイッチ
+  process.env.PRESENCE_FORM1_COLORFIELD = 'off';
+  let calledOff = false;
+  const cf4 = await colorFieldKept(rivals, ['BROWN'], { urlOf: r => 'https://www.buyma.com/item/111/',
+    fetchPage: async () => { calledOff = true; return pages['https://www.buyma.com/item/111/']; } });
+  delete process.env.PRESENCE_FORM1_COLORFIELD;
+  check('色の欄で照らす: PRESENCE_FORM1_COLORFIELD=off では取得しない', cf4.kept.length === 0 && !calledOff);
+  // 元の商品の色が取れていない時は照らさない（タイトル側と同じく絞らない側の話ではなく、この段は発動しない）
+  const cf5 = await colorFieldKept(rivals, [], { urlOf: r => 'https://www.buyma.com/item/111/', fetchPage: async () => pages['https://www.buyma.com/item/111/'] });
+  check('色の欄で照らす: 元の色が空なら発動しない', cf5.kept.length === 0);
+
+  // recheckForm1 とのつなぎ：非同期 parse と { stop } の合図
+  const rcStop = await recheckForm1({ sku: 'MA-317091-IT38', check: async () => ({ st: 200, body: 'X' }), parse: async () => ({ stop: 429 }) });
+  check('色の欄×recheck: parse の { stop: 429 } は当日停止になる', rcStop.kind === 'stop' && rcStop.st === 429);
+  const rcAsync = await recheckForm1({ sku: 'MA-317091-IT38', check: async () => ({ st: 200, body: 'X' }), parse: async () => ({ cnt: 1, min: 777 }) });
+  check('色の欄×recheck: 非同期 parse でも found になる', rcAsync.kind === 'found' && rcAsync.result.min === 777);
+
+  // 実物の解析部品との一気通し：形①ページの競合はタイトルに色の語が無く、商品ページの色の欄で当たる
+  const li = (price, name, shop, id) => `<li class="product x" item-id="${id}"><div class="product_img" price="${price}" syo_name="${name}" brand_name="Antonioli"></div>` +
+    `<span class="product_Buyer"><a href="/buyer/999.html">${shop}</a></span></li>`;
+  const f1Page = '<ul>' + li(120000, 'Rick Owens M4265VC レザーバッグ', 'SHOPB', '900001') + li(59122, 'Rick Owens M4265VC レザーバッグ', 'GUHADA', '900002') + '</ul>';
+  const itemPages = {
+    'https://www.buyma.com/item/900001/': { st: 200, body: itemPage([csOf('ブラウン', 'ブラウン系', 'brown')]) },
+    'https://www.buyma.com/item/900002/': { st: 200, body: itemPage([csOf('Black', 'ブラック（黒）系', 'black')]) },
+  };
+  const parseWithField = async (b, f) => {
+    const oc = colorWordsOf('M4265VC BROWN');
+    const r1 = buymaSearch(b, f, 'Antonioli', oc);
+    if (r1) return r1;
+    return await colorFieldFallback(b, f, 'Antonioli', oc, { fetchPage: async u => itemPages[u] });
+  };
+  const rcF = await recheckForm1({ sku: 'M4265VC BROWN', check: async () => ({ st: 200, body: f1Page }), parse: parseWithField });
+  check('色の欄×一気通し: 色の欄で当たった競合が found（最安120,000円・1件）', rcF.kind === 'found' && rcF.result.min === 120000 && rcF.result.cnt === 1);
+  const itemPagesMiss = {
+    'https://www.buyma.com/item/900001/': { st: 200, body: itemPage([csOf('ブラック', 'ブラック（黒）系', 'black')]) },
+    'https://www.buyma.com/item/900002/': { st: 200, body: itemPage([csOf('Black', 'ブラック（黒）系', 'black')]) },
+  };
+  const rcM = await recheckForm1({ sku: 'M4265VC BROWN', check: async () => ({ st: 200, body: f1Page }),
+    parse: async (b, f) => { const oc = colorWordsOf('M4265VC BROWN'); const r1 = buymaSearch(b, f, 'Antonioli', oc);
+      return r1 || await colorFieldFallback(b, f, 'Antonioli', oc, { fetchPage: async u => itemPagesMiss[u] }); } });
+  check('色の欄×一気通し: 色の欄でも合わなければ unknown のまま', rcM.kind === 'unknown');
 }
 
 console.log(ng ? `\n失敗 ${ng} 件` : '\n全部合格');

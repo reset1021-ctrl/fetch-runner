@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { google } from 'googleapis';
 import { replaceAll, append } from './sheets.mjs';
-import { buymaSearch, mergeSearchResults, V2 } from './kakunin.mjs';
+import { buymaSearch, mergeSearchResults, V2, colorFieldFallback, fetchBuymaPage } from './kakunin.mjs';
 import { recheckForm1, colorWordsOf } from './form1.mjs';
 import { FORBIDDEN_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
@@ -249,7 +249,13 @@ async function main() {
         const hadRivals = m.cnt > 0;
         const rc = await recheckForm1({ sku: w.sku, pace: () => sleep(2500),
           check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
-          parse: (b, f) => buymaSearch(b, f, w.brand, colorWordsOf(w.sku + ' ' + (w.name || ''))) });
+          parse: async (b, f) => {
+            const oc = colorWordsOf(w.sku + ' ' + (w.name || ''));
+            const r1 = buymaSearch(b, f, w.brand, oc);
+            if (r1) return r1;
+            // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）
+            return await colorFieldFallback(b, f, w.brand, oc, { fetchPage: fetchBuymaPage, pace: () => sleep(2500) });
+          } });
         if (rc.kind === 'stop') { stopWhy = `BUYMAが${rc.st}を返したので止めた`; break; }
         if (hadRivals) {
           if (rc.kind === 'found') { m = mergeSearchResults(m, rc.result); st['形①で安い競合'] = (st['形①で安い競合'] || 0) + 1; }
@@ -327,7 +333,13 @@ async function main() {
       const hadRivals = q.cnt > 0;
       const rc = await recheckForm1({ sku: c.sku, pace: () => sleep(2500),
         check: async f => { try { const x = await fetch(`https://www.buyma.com/r/${encodeURIComponent(f)}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); return { st: x.status, body: x.status === 200 ? await x.text() : '' }; } catch { return { st: 'err', body: '' }; } },
-        parse: (b2, f) => buymaSearch(b2, f, c.brand, colorWordsOf(c.sku + ' ' + (c.name || ''))) });
+        parse: async (b2, f) => {
+          const oc = colorWordsOf(c.sku + ' ' + (c.name || ''));
+          const r1 = buymaSearch(b2, f, c.brand, oc);
+          if (r1) return r1;
+          // タイトルの色で全落ち → 競合の商品ページの色の欄で照らす（2026-12-21）
+          return await colorFieldFallback(b2, f, c.brand, oc, { fetchPage: fetchBuymaPage, pace: () => sleep(2500) });
+        } });
       if (rc.kind === 'stop') { rstop = true; return false; }
       if (hadRivals) { if (rc.kind === 'found') q = mergeSearchResults(q, rc.result); }
       else {
