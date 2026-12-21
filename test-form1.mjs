@@ -336,6 +336,39 @@ const parseStub = body => body === 'FOUND' ? { cnt: 2, min: 1000 } : body === 'B
   const cf5 = await colorFieldKept(rivals, [], { urlOf: r => 'https://www.buyma.com/item/111/', fetchPage: async () => pages['https://www.buyma.com/item/111/'] });
   check('色の欄で照らす: 元の色が空なら発動しない', cf5.kept.length === 0);
 
+  // 安い順に開いて最初に色が合った物で止める（2026-12-21 Claude検証での直し）。
+  // 並びは渡した順ではなく値段順：1000（合わない）→2000（合わない）→3000（合う）で止まり、
+  // 4000（合うはずの物）は開かない。取得は3回、kept は3件目だけ、early（早止めの印）が付く
+  {
+    const pagesE = {
+      'https://www.buyma.com/item/e1/': { st: 200, body: itemPage([csOf('ブラウン', 'ブラウン系', 'brown')]) },
+      'https://www.buyma.com/item/e2/': { st: 200, body: itemPage([csOf('ブラック', 'ブラック（黒）系', 'black')]) },
+      'https://www.buyma.com/item/e3/': { st: 200, body: itemPage([csOf('ブラウン', 'ブラウン系', 'brown')]) },
+      'https://www.buyma.com/item/e4/': { st: 200, body: itemPage([csOf('ブラック', 'ブラック（黒）系', 'black')]) },
+    };
+    let fE = 0, pE = 0;
+    const cfE = await colorFieldKept(
+      [{ id: 'e1', p: 4000 }, { id: 'e2', p: 1000 }, { id: 'e3', p: 3000 }, { id: 'e4', p: 2000 }],
+      ['BROWN'], { urlOf: r => `https://www.buyma.com/item/${r.id}/`,
+        fetchPage: async u => { fE++; return pagesE[u]; }, pace: async () => { pE++; } });
+    check('色の欄で照らす: 安い順の3件目で合えば取得は3回で止まる', fE === 3 && pE === 3 && cfE.kept.length === 1 && cfE.kept[0].id === 'e3' && cfE.stop === 0);
+    check('色の欄で照らす: 早止めの時は early の印が付く（cnt は1以上の下限）', cfE.early === true);
+    // 第2層の形（price）でも値段順に開く：一番安い物で合えば1回で止まる
+    let fE2 = 0;
+    const cfE2 = await colorFieldKept(
+      [{ rivalItemId: 'e1', price: 9000 }, { rivalItemId: 'e2', price: 500 }],
+      ['BLACK'], { urlOf: r => `https://www.buyma.com/item/${r.rivalItemId}/`,
+        fetchPage: async u => { fE2++; return pagesE[u]; } });
+    check('色の欄で照らす: price の形でも安い順（一番安い物で合えば1回）', fE2 === 1 && cfE2.kept.length === 1 && cfE2.kept[0].rivalItemId === 'e2' && cfE2.early === true);
+    // 全部開いて最後に合った時は全件数えているので early は付かない
+    let fE3 = 0;
+    const cfE3 = await colorFieldKept(
+      [{ id: 'e2', p: 1000 }, { id: 'e3', p: 3000 }],
+      ['BROWN'], { urlOf: r => `https://www.buyma.com/item/${r.id}/`,
+        fetchPage: async u => { fE3++; return pagesE[u]; } });
+    check('色の欄で照らす: 最後まで開いて合った時は early は付かない', fE3 === 2 && cfE3.kept.length === 1 && cfE3.early === false);
+  }
+
   // recheckForm1 とのつなぎ：非同期 parse と { stop } の合図
   const rcStop = await recheckForm1({ sku: 'MA-317091-IT38', check: async () => ({ st: 200, body: 'X' }), parse: async () => ({ stop: 429 }) });
   check('色の欄×recheck: parse の { stop: 429 } は当日停止になる', rcStop.kind === 'stop' && rcStop.st === 429);

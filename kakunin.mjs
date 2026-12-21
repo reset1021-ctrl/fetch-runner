@@ -66,7 +66,9 @@ export async function colorFieldFallback(html, code, brand, origColors, { fetchP
   if (cf.stop) return { stop: cf.stop };
   if (!cf.kept.length) return null;
   const kept = cf.kept.slice().sort((a, b) => a.p - b.p);
-  return { min: kept[0].p, cnt: kept.length, shop: kept[0].shop, same: kept[0].same, near: V2, list: kept };
+  // 色の欄の段は安い順に開いて最初に合った物で止めるため、ここの cnt は全件数ではなく
+  // 「1以上」の下限。未確認の競合が残ったまま止めた時は cntEarly を付けて分かるようにする
+  return { min: kept[0].p, cnt: kept.length, shop: kept[0].shop, same: kept[0].same, near: V2, list: kept, ...(cf.early ? { cntEarly: true } : {}) };
 }
 
 // 元の形の結果と、形①で色が合った競合の結果を合わせる（同じ出品は重ねて数えず、

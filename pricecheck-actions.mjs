@@ -130,7 +130,8 @@ async function fetchOne(target) {
       if (cf.stop) return { stop: cf.stop };
       if (!cf.kept.length) return null;
       const kept = cf.kept.slice().sort((a, b2) => a.p - b2.p);
-      return { min: kept[0].p, cnt: kept.length, shop: kept[0].shop, list: kept };
+      // 色の欄の段は安い順・早止めのため、ここの cnt は「1以上」の下限（form1.mjs の colorFieldKept 参照）
+      return { min: kept[0].p, cnt: kept.length, shop: kept[0].shop, list: kept, ...(cf.early ? { cntEarly: true } : {}) };
     } });
   if (rc.kind === 'stop') return { st: rc.st, r: r0 };
   if (r0.cnt > 0) {

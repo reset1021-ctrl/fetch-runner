@@ -262,30 +262,49 @@ export function colorFieldColors(html) {
 }
 
 // タイトルで色が合わなかった競合を、商品ページの色の欄で照らし直す。
-// rivals: 競合の配列（全件を順に開く）／origColors: 元の商品の色（代表形）
+// rivals: 競合の配列／origColors: 元の商品の色（代表形）
 // urlOf(rival): 商品ページのURL。空なら開けないので飛ばす
 // fetchPage(url): { st, body } を返す取得関数（呼び出し側の取得部品をそのまま使う）
 // pace: 取得の前に1回呼ぶ（呼び出し側の pace と同じカウンタで数える）
-// 戻り値 { kept, stop }： kept は色の欄で色が合った競合。stop は 403／429 が出た時のその値
-// （呼び出し側の当日停止に乗せるため。0 は停止なし）。
+// priceOf(rival): 競合の値段。任意。既定は入口の形に合わせて r.p（kakunin系）→
+//   r.price（第2層系）の順に読み、読めない競合は最後に回す。
+// 戻り値 { kept, stop, early }：
+//   kept は最大1件だけ＝「色が合う競合の中で一番安い物」。欲しいのは色が合う中の最安
+//   だけなので、競合を安い順に開き、最初に色が合った物で止める（2026-12-21 Claude検証
+//   での直し。当初は全件開いていて、競合54件で54回取得していた）。
+//   そのため呼び出し側が kept の件数から作る cnt は全件数ではなく「1以上」の下限になる。
+//   early は「まだ開いていない競合が残ったまま止めた」印で、cnt が下限であることが
+//   分かるよう呼び出し側の結果・記録へ伝える（数え方を変えたことの明記）。
+//   stop は 403／429 が出た時のその値（呼び出し側の当日停止に乗せるため。0 は停止なし）。
 // 色の欄が取れない・欄が無い・解釈できない・取得失敗の競合は kept に入れない（unknown のまま）。
 // 環境変数 PRESENCE_FORM1_COLORFIELD=off でこの段そのものを無効化できる。
-export async function colorFieldKept(rivals, origColors, { urlOf, fetchPage, pace } = {}) {
+export async function colorFieldKept(rivals, origColors, { urlOf, fetchPage, pace, priceOf } = {}) {
   const kept = [];
-  if (process.env.PRESENCE_FORM1_COLORFIELD === 'off') return { kept, stop: 0 };
-  if (!origColors || !origColors.length || typeof fetchPage !== 'function' || typeof urlOf !== 'function') return { kept, stop: 0 };
-  for (const r of rivals || []) {
-    const url = urlOf(r);
-    if (!url) continue;
+  if (process.env.PRESENCE_FORM1_COLORFIELD === 'off') return { kept, stop: 0, early: false };
+  if (!origColors || !origColors.length || typeof fetchPage !== 'function' || typeof urlOf !== 'function') return { kept, stop: 0, early: false };
+  const price = typeof priceOf === 'function' ? priceOf : (r => { const v = r && (r.p ?? r.price); return typeof v === 'number' && Number.isFinite(v) ? v : Infinity; });
+  // 開ける競合だけを安い順に並べる（同額は元の並びのまま＝安定ソート）。
+  // 値段が読めない競合は最後に回すが、落としはしない（全部開けば当たる可能性は残す）。
+  const targets = [];
+  for (const r of rivals || []) { const url = urlOf(r); if (url) targets.push({ r, url }); }
+  targets.sort((a, b) => price(a.r) - price(b.r));
+  let examined = 0;
+  for (const t of targets) {
     if (pace) await pace();
+    examined++;
     let g = null;
-    try { g = await fetchPage(url); } catch { g = null; }
-    if (g && (g.st === 403 || g.st === 429)) return { kept, stop: g.st };
+    try { g = await fetchPage(t.url); } catch { g = null; }
+    if (g && (g.st === 403 || g.st === 429)) return { kept, stop: g.st, early: false };
     if (!g || g.st !== 200 || !g.body) continue;   // 取得失敗は記録せず unknown に倒す（既存の流儀）
     const cols = colorFieldColors(g.body);
-    if (cols && cols.some(c => origColors.includes(c))) kept.push(r);
+    if (cols && cols.some(c => origColors.includes(c))) {
+      kept.push(t.r);
+      // 最初に色が合った物＝色が合う中での最安。ここで止める。
+      // まだ開いていない競合が残っていれば early（cnt は「1以上」の下限という印）。
+      return { kept, stop: 0, early: examined < targets.length };
+    }
   }
-  return { kept, stop: 0 };
+  return { kept, stop: 0, early: false };
 }
 
 // 元の形の競合と、形①で色が合った競合を1つの一覧にまとめる（同じ出品は重ねて数えない）。
