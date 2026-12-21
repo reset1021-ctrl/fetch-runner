@@ -186,6 +186,10 @@ export function sentRow(r, matSku, shops) {
 export const candScore = (hotHit, catHit, brandLikes) => (hotHit ? 1e6 : 0) + (catHit ? 5e5 : 0) + Math.min(1e5, brandLikes || 0);
 // 次の回へつなぐか（2026-12-21）：確認の残り（leftWant＝この回に並べて見きれなかった分）があれば、時間切れ・正常終了の回はつなぐ。BUYMAに止められた回（403・429）と送る枠の都合で止めた回、接続の失敗が続いた回はつながない（同じ失敗を繰り返さない）。以前は数え直し待ち（waitCur・waitCand）と送信の残り（rest）しか見ておらず、数え直しが終わった後は「残り0」と判断して止まり、定時の拾い直しだけになっていた（2026-12-21未明〜朝の止まりの原因）
 export const chainMore = ({ live, halt, waitCand = 0, waitCur = 0, rest = 0, stopWhy = '', leftWant = 0 }) => !['test', 'probe'].includes(live) && !halt && (waitCand + waitCur > 0 || rest > 20 || (leftWant > 0 && (stopWhy === '' || stopWhy === 'この回の時間切れ'))) && !/BUYMAが/.test(stopWhy || '');
+// 候補の並びと再確認の上限（2026-12-21 夕・Claudeと合意）：点が高い順、同点では新規（まだ確かめていない物 g:0）を再確認（g:1）より先にする。以前は同点で再確認が先で、再確認プールが溜まった回（2026-12-21 13:07の回：プール約1,058件）では候補枠の約8割を再確認が使い、初めての確認が約100件しか進まなかった。
+// あわせて再確認は1回150件までに制限する。根拠：再確認の1日の想定量はプール全件で約1,058件（利益あり候補を1日1回見直す設計）。定時実行は最低8回/日（3時間おき）あるため 150×8＝1,200件/日となり、連鎖実行が無い日でも1日分の再確認をさばける。1回の候補確認は実測約460件なので、上限でも再確認は約3割に収まる。上限を超えた再確認は everMin が変わらないため、次の回にそのまま残る（消えない）
+export const RECHECK_CAP = 150;
+export const orderCand = (items, cap = RECHECK_CAP) => { const sorted = [...items].sort((a, b) => b.p - a.p || a.g - b.g); let re = 0; return sorted.filter(w => w.g !== 1 || ++re <= cap); };
 // 画像が使えない店（候補の関門・2026-12-21）：2026-12-17 陽貴さん「新しい出品の写真は店の写真でも出す。外すのは画像が使えない5店だけ」を受けて、
 // それまでの関門（画像OKと確かめた店だけ通す IMAGE_OK_SHOPS＝0店＋保留の店 NEW_HOLD_SHOPS を落とす。結果として全店の候補が落ちていた）を置き換えた物。
 // 中身は禁止の仕入れ先（send-queue.mjs の FORBIDDEN_SHOPS＝World_Class_Fashion・THE_WEBSTER・The_Double_F・MICHELE_FRANZESE）に FARFETCH・CETTIRE を加えた集合。

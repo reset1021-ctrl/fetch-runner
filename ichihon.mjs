@@ -9,7 +9,7 @@ import { replaceAll, append } from './sheets.mjs';
 import { buymaSearch, V2 } from './kakunin.mjs';
 import { FORBIDDEN_SHOPS, farfetchImage, blockReason } from './send-queue.mjs';
 import { reconcile, stopGate, sendPlan, ordersOf, waitUntil, checkMode, tinyDiff, needCheck } from './ichihon-send.mjs';
-import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore, imageNgShop } from './ichihon-logic.mjs';
+import { N, num, classify, costOf, judge, priceOf, score, plan, profitOf, CAT, hotWords, hotMatch, reaction, fxNext, sizeFix, sizeRebuild, sizeRebuilt, sizeKind, multOf, hoursAgo, coldPenalty, ngLike, buildProduct, sentRow, screenOpRow, jstMs, candScore, chainMore, imageNgShop, orderCand, RECHECK_CAP } from './ichihon-logic.mjs';
 const { OUT, MASTER_ID: MASTER, POOL_ID: POOL, RAW_SHEET_ID: RAW, LEDGER_SHEET_ID: LEDGER, API_LOG } = process.env, LIVE = ['yes', 'test', 'probe'].includes(process.env.LIVE) ? process.env.LIVE : '';
 const MAX_MIN = Number(process.env.MAX_MIN || 45), t0 = Date.now(), left = () => MAX_MIN * 60000 - (Date.now() - t0);
 const api = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/spreadsheets'] }) });
@@ -209,7 +209,8 @@ async function main() {
   // 候補の枠（2026-12-21に変更）：以前は「足りない数÷合格率」だけを点数の高い順に見ていた（12/17）。出品中の1日1周が先に枠を取り、残りの枠は候補を需要の点の高い順に全部見る。1回で終わらなければ次の回へつなぐ（chainMore）。利益が出ないと分かった物は、仕入れ値が下がって利益が出る形になった時だけ見直す
   const seen24 = [...everMin].filter(([k, m]) => Date.now() - m.at < day && !haveK.has(k) && allBest.has(k)).length, NEED = needCheck(cap, cur.length, seen24), P2 = [];
   for (const [k, x] of allBest) { if (haveK.has(k) || best.has(k)) continue; const m = everMin.get(k), hp = candScore(hot.has(k), catKey.has(k), likes[N(x.brand).slice(0, 6)] || 0); if (!m) P2.push({ sku: x.sku, brand: x.brand, p: hp, g: 0 }); else if (Date.now() - m.at >= day && !judge(x.cost, m, set, 1.2).no) P2.push({ sku: x.sku, brand: x.brand, p: hp, g: 1 }); }
-  P2.sort((a, b) => b.p - a.p || b.g - a.g); want.push(...P2); say(`候補の確かめ：対象 ${P2.length}件を需要の高い順に全部見る（今日すでに見た候補 ${seen24}件・従来の不足分計算では ${NEED}件までで打ち切りだった）`);
+  const P2o = orderCand(P2), reAll = P2.filter(w => w.g === 1).length, reIn = P2o.filter(w => w.g === 1).length;
+  want.push(...P2o); say(`候補の確かめ：対象 ${P2o.length}件を需要の高い順に全部見る（新規 ${P2o.length - reIn}件＋再確認 ${reIn}件。再確認は1回${RECHECK_CAP}件までで、対象だった ${reAll}件の残りは次の回へ。今日すでに見た候補 ${seen24}件・従来の不足分計算では ${NEED}件までで打ち切りだった）`);
   // 利益が出る候補のうち、色番号を省いた出品をまだ見ていない物を、今の出品の次に見直す（12/16）。1回見れば終わり
   let re = 0; for (const [k, x] of allBest) { const m = minOf.get(k) || everMin.get(k); if (haveK.has(k) || !m || v2(m) || judge(x.cost, m, set, 1.2).no) continue; re++; want.push({ sku: x.sku, brand: x.brand, p: 9e8 }); } const recount = cur.filter(c => !c.state && !v2(minOf.get(N(c.sku)))).length; say(`他店の数え直し待ち 今の出品 ${recount}件・利益が出ると見た候補 ${re}件`);
   want.sort((a, b) => b.p - a.p);
