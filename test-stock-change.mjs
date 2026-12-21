@@ -1,7 +1,7 @@
 // 在庫の変化の記録（stock-change.mjs）のテスト（2026-12-21 Claude決定の実装）
 // 店タブの全件差し替えの直前に、前の値と比べて在庫（L列）が「あり⇔なし」で変わった行だけを
 // 「在庫の変化」タブへ残す。4形（変わった行／変わらない行／新規の行／消えた行）と、30日の掃除を確かめる。
-import { STOCK_CHANGE_HEADER, stockChangeRows, pruneStockChanges } from './stock-change.mjs';
+import { STOCK_CHANGE_HEADER, stockChangeRows, pruneStockChanges, stockChangesSafe, recordStockChangesSafe } from './stock-change.mjs';
 
 let ok = true;
 const check = (label, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + label); ok = ok && cond; };
@@ -71,6 +71,35 @@ check('前が undefined でも落ちない', stockChangeRows('ANTONIOLI', undefi
 
 // 見出しは仕様の7列
 check('見出しは 時刻／店／ハンドル／品番／前／今／前の取得時刻', JSON.stringify(STOCK_CHANGE_HEADER) === JSON.stringify(['時刻', '店', 'ハンドル', '品番', '前', '今', '前の取得時刻']));
+
+// 直し1：読みが失敗しても差し替えは進む（runner.mjs の流れを再現：包みで変化を取り、その成否に関係なく差し替える）
+{
+  const logs = [];
+  const changes = await stockChangesSafe('ANTONIOLI', async () => { throw new Error('Sheetsの上限'); },
+    [row('h1', 'SKU1', 'なし', NOW_AT)], m => logs.push(m));
+  let replaced = false;
+  if (changes) replaced = true;   // runner は changes が [] でも replaceAll を必ず実行する
+  check('直し1 読みが失敗しても落ちず、記録なし（0件）で差し替えへ進む', changes.length === 0 && replaced);
+  check('直し1 読みの失敗は say で1行だけ', logs.length === 1 && logs[0].includes('読みが失敗'));
+}
+// 直し1：読みが成功すれば変化はそのまま返る
+{
+  const prev = [row('h1', 'SKU1', 'あり', PREV_AT)];
+  const next = [row('h1', 'SKU1', 'なし', NOW_AT)];
+  const changes = await stockChangesSafe('ANTONIOLI', async () => prev, next, () => {});
+  check('直し1 読みが成功すれば変化が返る', changes.length === 1 && changes[0][4] === 'あり' && changes[0][5] === 'なし');
+}
+// 直し1：書き込みが失敗しても例外を外へ出さない（差し替えは済んだ後に呼ばれる側）
+{
+  const logs = [];
+  const recorded = await recordStockChangesSafe('ANTONIOLI', [['x']], async () => { throw new Error('書けない'); }, m => logs.push(m));
+  check('直し1 書きの失敗は false で返り、say で1行だけ', recorded === false && logs.length === 1 && logs[0].includes('記録が失敗'));
+  const okRec = await recordStockChangesSafe('ANTONIOLI', [['x']], async () => {}, () => {});
+  check('直し1 書きが成功すれば true', okRec === true);
+  let called = false;
+  const empty = await recordStockChangesSafe('ANTONIOLI', [], async () => { called = true; }, () => {});
+  check('直し1 変化0件なら書かずに true', empty === true && !called);
+}
 
 console.log(ok ? 'TEST: ALL PASS' : 'TEST: FAILED');
 process.exit(ok ? 0 : 1);

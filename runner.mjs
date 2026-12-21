@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { replaceAll, append, readCol, readRange, writeInPlace } from './sheets.mjs';
 import { INCREMENTAL_SHOPS, runIncremental } from './incremental.mjs';
 import { lnccCode } from './lncc-code.mjs';
-import { STOCK_CHANGE_HEADER, stockChangeRows, pruneStockChanges } from './stock-change.mjs';
+import { STOCK_CHANGE_HEADER, pruneStockChanges, stockChangesSafe, recordStockChangesSafe } from './stock-change.mjs';
 import { kakunin } from './kakunin.mjs';
 import { takai } from './takai.mjs';
 import { NO_FETCH, guardGet, guardedFetch } from './no-fetch.mjs';   // 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1）
@@ -88,7 +88,8 @@ async function shopify() {
     // 続きから取る店：続きの回（cont）はもちろん、前回「棚ごと」で全部取れなかった店は通常の回でも前回の結果を引き継ぐ
     // （italist のように1回で回り切れない店が、毎朝の回のたびに最初から取り直して永遠に終わらないのを防ぐ）
     const resume = cont || (prev[shop] && prev[shop][1] === 'いいえ' && String(prev[shop][4] || '').startsWith('棚ごと'));
-    if (resume) for (const r of await readRange(RAW, `'S_${shop}'!A2:P`)) byH.set(r[1], r);
+    let prevTabRows = null;   // resume の時に読んだ前の店タブ。在庫の変化の比較にも使い回す（2026-12-21 直し3：読みを1回減らす）
+    if (resume) { prevTabRows = await readRange(RAW, `'S_${shop}'!A2:P`); for (const r of prevTabRows) byH.set(r[1], r); }
     let from = resume ? Number(prev[shop][7] || 0) : 0;
     let fromPage = resume ? Number(prev[shop][8] || 1) : 1;
     // 棚の並び順の方式が変わった初回は、記録済みの棚位置が別の棚を指すため位置だけ最初から（集めた商品は引き継ぐ）
@@ -128,9 +129,15 @@ async function shopify() {
     const rows = [...byH.values()];
     if (RAW && rows.length) {
       // 差し替えの直前に前の値と比べて、在庫があり⇔なしで変わった行だけを「在庫の変化」へ残す（2026-12-21 Claude決定。stock-change.mjs）
-      const changes = stockChangeRows(shop, await readRange(RAW, `'S_${shop}'!A2:P`), rows);
-      await inOrder(async () => { await replaceAll(RAW, 'S_' + shop, H, rows); if (changes.length) await recordStockChanges(changes); });
-      if (changes.length) say(`${shop}：在庫の変化 ${changes.length}件を記録`);
+      // 対象は S_ の店タブだけ（S2_ は台帳から作る派生ビューで在庫の判定には使われていない。直し2で実読み確認）。
+      // 記録のための読み・書きが失敗しても、差し替え（本業）は必ず進める（直し1：stock-change.mjs の包みを使う）。
+      // resume の回は前に読んだ店タブ（prevTabRows）を使い回し、店ごとの読みを増やさない（直し3）
+      const changes = await stockChangesSafe(shop, () => prevTabRows ?? readRange(RAW, `'S_${shop}'!A2:P`), rows, say);
+      await inOrder(async () => {
+        await replaceAll(RAW, 'S_' + shop, H, rows);
+        const recorded = await recordStockChangesSafe(shop, changes, recordStockChanges, say);
+        if (recorded && changes.length) say(`${shop}：在庫の変化 ${changes.length}件を記録`);
+      });
     }
     sum.push([shop, r.st, rows.length, target, cur, how, complete]);
     state.push([shop, complete ? 'はい' : 'いいえ', rows.length, target, how, cur, jst(), next, nextPage]);
