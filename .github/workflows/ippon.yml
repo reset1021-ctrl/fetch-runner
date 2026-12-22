@@ -1,0 +1,37 @@
+name: ippon
+# 競合の値段の読み取り。手動起動だけ。1か所から順番に読み、断られたら残りの回も全部やめる
+on:
+  workflow_dispatch:
+    inputs:
+      input: { description: '品番の一覧', required: true, default: 'kyogo/tameshi20.csv' }
+      hon: { description: '同時の本数', required: true, default: '1' }
+      interval_ms: { description: '1本ごとの間隔（ミリ秒）', required: true, default: '1500' }
+      parts: { description: '分ける回（前の回が終わってから次）', required: true, default: '["1/1"]' }
+      save_body: { description: 'ページを残すか（yes/no）', required: true, default: 'no' }
+concurrency: { group: ippon, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  yomu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix: { part: '${{ fromJSON(inputs.parts) }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund --silent
+      - env:
+          IN: ${{ inputs.input }}
+          HON: ${{ inputs.hon }}
+          MS: ${{ inputs.interval_ms }}
+          PART: ${{ matrix.part }}
+          BODY: ${{ inputs.save_body }}
+        run: node kyogo/ippon.mjs --input "$IN" --hon "$HON" --interval-ms "$MS" --part "$PART" --save-body "$BODY" --out out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ippon-${{ strategy.job-index }}
+          path: out/
