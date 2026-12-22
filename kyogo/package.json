@@ -1,0 +1,1 @@
+{"engines":{"node":">=20"},"name":"kyogo","private":true,"scripts":{"dryrun":"node dryrun.mjs","fetch":"node fetch.mjs","merge":"node merge.mjs"},"type":"module"}

@@ -1,0 +1,4 @@
+sku,min_price,shop_count,checked_at,route,status,note
+SKU-DRY-005,10685,3,2026-12-22T21:58:21.669Z,local-4,200,ok
+SKU-DRY-010,11370,3,2026-12-22T21:58:22.318Z,local-4,200,ok
+SKU-DRY-015,12055,3,2026-12-22T21:58:22.776Z,local-4,200,ok

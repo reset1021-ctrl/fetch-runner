@@ -1,0 +1,18 @@
+{
+  "kind": "http-403",
+  "sku": "STOP403",
+  "url": "http://127.0.0.1:35683/r/STOP403",
+  "route": "local-2",
+  "status": 403,
+  "headers": {
+    "connection": "keep-alive",
+    "content-type": "text/html",
+    "date": "Tue, 22 Dec 2026 21:58:22 GMT",
+    "keep-alive": "timeout=5",
+    "transfer-encoding": "chunked",
+    "x-dryrun": "stop-test"
+  },
+  "bodyHead": "<html><body>Forbidden (dry-run stop test)</body></html>",
+  "at": "2026-12-22T21:58:22.677Z",
+  "marker": ""
+}

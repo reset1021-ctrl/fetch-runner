@@ -1,0 +1,105 @@
+name: kyogo
+
+# BUYMA競合調査（新規プログラム kyogo/）の並行実行ワークフロー
+# 手動起動のみ（workflow_dispatch）。定時実行は設定していない。
+# シャード数だけ GitHub Actions の matrix を動的に組み、各シャードは
+# 別々のランナー（＝別々の出口IP）で自分の分の品番だけを処理する。
+
+on:
+  workflow_dispatch:
+    inputs:
+      shard_count:
+        description: 'シャード数'
+        required: true
+        default: '5'
+      interval_ms:
+        description: 'シャード内のリクエスト間隔（ミリ秒）'
+        required: true
+        default: '1000'
+      jitter_ms:
+        description: '間隔へのジッター上限（ミリ秒）'
+        required: true
+        default: '500'
+      input_csv:
+        description: '入力CSVのパス（リポジトリ内）'
+        required: true
+        default: 'kyogo/sample-skus.csv'
+      url_template:
+        description: 'URLテンプレート（{sku} を含む）'
+        required: true
+        default: 'https://www.buyma.com/r/{sku}'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+    steps:
+      - id: mk
+        run: |
+          node -e "const n=Number('${{ inputs.shard_count }}'); if(!Number.isInteger(n)||n<1||n>20){console.error('shard_count must be 1..20');process.exit(1)} console.log('matrix='+JSON.stringify(Array.from({length:n},(_,i)=>i)))" >> "$GITHUB_OUTPUT"
+
+  fetch:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: fetch shard
+        continue-on-error: true
+        run: |
+          mkdir -p kyogo/out kyogo/evidence
+          node kyogo/fetch.mjs \
+            --input "${{ inputs.input_csv }}" \
+            --output "kyogo/out/results-${{ matrix.shard }}.csv" \
+            --shard-index "${{ matrix.shard }}" \
+            --shard-count "${{ inputs.shard_count }}" \
+            --route "gh-${{ matrix.shard }}" \
+            --interval-ms "${{ inputs.interval_ms }}" \
+            --jitter-ms "${{ inputs.jitter_ms }}" \
+            --stop-file "kyogo/out/STOP" \
+            --evidence-dir "kyogo/evidence" \
+            --url-template "${{ inputs.url_template }}"
+          echo "exit=$?" >> "$GITHUB_STEP_SUMMARY"
+      - name: upload shard results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyogo-shard-${{ matrix.shard }}
+          path: |
+            kyogo/out/
+            kyogo/evidence/
+          if-no-files-found: ignore
+
+  merge:
+    needs: fetch
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kyogo-shard-*
+          path: kyogo/collected
+          merge-multiple: true
+      - name: merge results
+        run: |
+          ls -la kyogo/collected || true
+          node kyogo/merge.mjs --dir kyogo/collected --out kyogo/merged.csv || true
+          test -f kyogo/collected/STOP && echo "::warning::STOP marker present - a shard stopped (403/429/bot-check). See evidence artifacts." || true
+      - name: upload merged
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyogo-merged
+          path: kyogo/merged.csv
+          if-no-files-found: ignore

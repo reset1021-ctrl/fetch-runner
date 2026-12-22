@@ -1,0 +1,4 @@
+sku,min_price,shop_count,checked_at,route,status,note
+SKU-DRY-003,10411,3,2026-12-22T21:58:21.720Z,local-2,200,ok
+SKU-DRY-008,11096,3,2026-12-22T21:58:22.343Z,local-2,200,ok
+STOP403,,,2026-12-22T21:58:22.677Z,local-2,403,STOP:http-403
