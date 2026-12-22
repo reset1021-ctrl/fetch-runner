@@ -30,7 +30,8 @@ async function lane(no) {
   if (stop) return;
   const title = (body.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '';
   if (st === 403 || st === 429) stop = '断られた（' + st + '）';
-  else if (st === 200 && !(title.includes('BUYMA') && norm(title).includes(norm(sku)))) stop = '品番の検索ページではない物が返った（題名：' + title.trim().slice(0, 60) + '）';
+  else if (st === 200 && title.includes('ブランド通販のBUYMA') && !norm(title).includes(norm(sku))) memo = '別の語の検索になった（題名：' + title.trim().slice(0, 40) + '）';   // BUYMAの普通のページ。断りではないので止めない（12/23 08:47 品番の「/」で止まった直し）
+  else if (st === 200 && !title.includes('ブランド通販のBUYMA')) stop = '品番の検索ページではない物が返った（題名：' + title.trim().slice(0, 60) + '）';
   else if (st === 200) { m = buymaSearch(body, sku, brand); if (!m.cnt) memo = /class="[^"]*\bproduct\b/.test(body) ? '合う他店なし' : '出品の並びなし'; if (norm(sku).length < 10 && !brand) memo += '・短い品番でブランド不明のため要確認'; }
   else if (st !== 'ERR') memo = '読めない（' + st + '）';
   warui = st === 200 || st === 404 ? 0 : warui + 1; if (!stop && warui >= 5) stop = '続けて5件読めない（最後 ' + st + '）';   // 相手の調子が悪い時も続けない
