@@ -34,6 +34,7 @@ async function lane(no) {
   else if (st === 200) { m = buymaSearch(body, sku, brand); if (!m.cnt) memo = /class="[^"]*\bproduct\b/.test(body) ? '合う他店なし' : '出品の並びなし'; if (norm(sku).length < 10 && !brand) memo += '・短い品番でブランド不明のため要確認'; }
   else if (st !== 'ERR') memo = '読めない（' + st + '）';
   warui = st === 200 || st === 404 ? 0 : warui + 1; if (!stop && warui >= 5) stop = '続けて5件読めない（最後 ' + st + '）';   // 相手の調子が悪い時も続けない
+  if (m) appendFileSync(join(out, 'ichiran.jsonl'), JSON.stringify({ q: sku, x: m.list.map(e => [e.p, e.shop, e.id, e.nm]) }) + '\n');   // 並んだ他店を全部残す（色の照らし合わせは後で手元でやる。読み直さないため）
   if (a['save-body'] === 'yes' || stop) writeFileSync(join(out, `${String(my).padStart(5, '0')}.html`), body);
   appendFileSync(csv, [sku, m ? m.min : '', m ? m.cnt : '', m ? m.shop : '', new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 19).replace('T', ' '), st, stop || memo].map(cell).join(',') + '\n');
   if (stop) { writeFileSync(join(out, 'TOMARI.json'), JSON.stringify({ stop, sku, st, head }, null, 1)); ac.abort(); return; }
