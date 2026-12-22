@@ -6,3 +6,9 @@ daily-chain/reaction/results/
 daily-chain/reaction/self-view-experiment.json
 
 node_modules/
+
+# 設置の自動化：書き込み前の控えスナップショットは公開リポジトリへ上げない
+install-automation/snapshots/
+
+# clasp の認証情報は絶対にコミットしない（GitHub Secrets のみに置く）
+.clasprc.json

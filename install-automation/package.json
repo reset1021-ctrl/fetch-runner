@@ -1,0 +1,16 @@
+{
+  "name": "install-automation",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@google/clasp": "^3.4.1",
+    "googleapis": "^144.0.0"
+  }
+}
