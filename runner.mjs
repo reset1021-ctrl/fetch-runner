@@ -1,6 +1,6 @@
 // 取得の土台（GitHub Actions の定期実行 → サービスアカウントで Googleシートへ書く、標準の形）
 //  node runner.mjs shopify : shops.json の店の全商品リストを取り、シート「取得_Shopify」をまるごと書き換える（1日1回）
-//  node runner.mjs buyma   : シート「取得_BUYMA対象」A列の品番を BUYMA で調べ、「BUYMA最安（取り直し）」へ足す（1時間ごと）
+//  buyma・step2 モードは手では選べない（2026-12-23に分岐から外した。モードが空・対象外の時は止まる）
 // 店ごとに間をあける（BUYMA 2.5秒・ほか 1.5秒）。403・429 の店はその回は止める（回避しない）。
 // 公開される記録には件数と応答の番号だけを出す。
 import fs from 'node:fs';
@@ -453,7 +453,7 @@ async function send() {
   say(`送信：${results.length}件を送った（応答の番号別 ${JSON.stringify(st)}）`);
 }
 
-const mode = process.argv[2] || 'buyma';
-(mode === 'patch' ? (await import('./patch.mjs')).patch(process.env.PATCH_FILE, say) : mode === 'kakunin' ? kakunin(RAW, say, left) : mode === 'takai' ? takai(process.env.TAKAI_ID, process.env.LEDGER_SHEET_ID, say, left) : mode === 'send' ? send() : mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : mode === 'step2' ? step2() : buyma())
+const mode = process.argv[2] || '';
+(mode === 'patch' ? (await import('./patch.mjs')).patch(process.env.PATCH_FILE, say) : mode === 'kakunin' ? kakunin(RAW, say, left) : mode === 'takai' ? takai(process.env.TAKAI_ID, process.env.LEDGER_SHEET_ID, say, left) : mode === 'send' ? send() : mode === 'apitest' ? apitest() : mode === 'cand' ? cand() : mode === 'shopify' ? shopify() : mode === 'pages' ? pages() : Promise.reject(new Error(`モード「${mode || '（空）'}」は選べない。buyma・step2 は手では選べない（2026-12-23に外した）`)))
   .then(() => process.env.GITHUB_STEP_SUMMARY && fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, log.map(l => '- ' + l).join('\n') + '\n'))
   .catch(e => { console.log('止まりました：' + String(e && e.message || e).slice(0, 200)); process.exit(1); });

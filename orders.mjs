@@ -133,11 +133,11 @@ async function main() {
       if (o.fresh && h && shops[shop]) try { const f = await fetch(`${shops[shop]}/products/${h}.js`, { headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); if (f.status === 404) v = ['', '', '店から消えた：発注しない']; else if (f.status === 200) v = verdict((JSON.parse(await f.text()).variants || []).filter(y => y.available)); } catch { }
       add.push([o.at, o.id, o.st, o.pid, shop, p[4] || c[2] || '', o.name, o.opt, o.price, o.n, o.coupon || '', cost || '', cost && o.price ? profitOf(o.price, cost) * o.n : '', o.ordered, o.due, url, ...v]); }
   }
-  // 仕組みの見張り：出品のプログラムが3時間動いていなければ起こし直し、知らせる。店の表が30時間より古い時も知らせる
+  // 仕組みの見張り：出品のプログラムが2回続けて失敗したら知らせる（3時間止まっていたら起こし直す作りは2026-12-23に除去した）。店の表が30時間より古い時も知らせる
   if (process.env.GH_TOKEN && process.env.GITHUB_REPOSITORY) try {
     const g = (p, o) => fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/ichihon.yml/${p}`, { ...o, headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(30000) });
     const rs = JSON.parse(await (await g('runs?per_page=5')).text()).workflow_runs || [], live = rs.some(r => ['in_progress', 'queued', 'pending', 'waiting'].includes(r.status)), last = Math.max(0, ...rs.filter(r => r.status === 'completed').map(r => Date.parse(r.updated_at))), done = rs.filter(r => r.status === 'completed' && r.conclusion !== 'cancelled'), fail = done.length >= 2 && done.slice(0, 2).every(r => r.conclusion !== 'success');   // 人が止めた回（cancelled）は失敗に数えない（12/16 7:30 の誤報の直し）
-    if (!live && Date.now() - last > 3 * 36e5) { const d = await g('dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { live: 'yes' } }) }); await bad('出品のプログラム', `3時間動いていなかった。起こし直した（応答 ${d.status}）`); } else if (fail) await bad('出品のプログラム', '2回続けて失敗した');
+    if (fail) await bad('出品のプログラム', '2回続けて失敗した');
   } catch { say('出品のプログラムの見張りは、この回は見られなかった'); }
   // 取得の鎖（注文の確認もここで回る）が90分動いていなければ起こし直す。出品のプログラムの側からも同じ確認をするので、互いに見張る形になる
   if (process.env.GH_TOKEN && process.env.GITHUB_REPOSITORY) try {

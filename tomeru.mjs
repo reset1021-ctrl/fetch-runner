@@ -60,8 +60,5 @@ if (MODE === 'yes') {
     n.push(String(code)); rows.push([jst(), '停止', t.id, t.ref, t.sku || '', product.price || '', code, msg, Date.now()]); ng = code === 201 || code === 200 ? 0 : ng + 1; if (rows.length === 1 && code !== 201) { console.log(`1件目の応答が ${code}（201ではない）ため全体をやめた`); break; } if ([401, 403, 429].includes(code) || ng >= 5) { console.log(`応答 ${code} のため途中でやめた`); break; } await sleep(1000); }
   await append(OUT, '送信記録', RH, rows); console.log(`停止を送った ${rows.length}件・応答 ${count(n)}・まだ商品IDが無く送れない ${T.length - S.length}件`);
 }
-if (MODE === 'check') {   // 商品のページを外から見て、買えない状態になったかを確かめる
-  const pg = []; for (const t of T.filter(x => x.id)) { let s = ''; try { const r = await fetch(`https://www.buyma.com/item/${t.id}/`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); const x = await r.text(); s = r.status + (/カートに入れる|購入手続き/.test(x) ? '・買える' : '・買えない') + (/出品停止|販売を停止|終了しました|取り扱いを停止/.test(x) ? '・停止の表示' : ''); if (r.status === 403 || r.status === 429) { pg.push(s); break; } } catch { s = '読めず'; } pg.push(s); await sleep(1500); }
-  console.log(`商品のページ ${count(pg)}`);
-}
+// check モード（商品ページ www.buyma.com/item/... を外から読んで買えるか確かめる作り）は2026-12-23に除去した。止まったかの確認は公式API側の状態（buyer_suspended）で見る
 await replaceAll(OUT, '停止の証跡', ['商品ID', '管理番号', '品番', '店', '今の状態', '確かめた時刻'], T.map(t => [t.id || '', t.ref, t.sku || '', shop(t), t.st, jst()]));
