@@ -55,12 +55,29 @@ async function findId(name) {
   return (r.data.files || [])[0]?.id || null;
 }
 
-let moved = 0, skipped = 0;
+let moved = 0, skipped = 0, warned = 0;
+// ファイルが Drive 側に無い時に使う大きな警告（2026-12-22 是正）。
+// 「黙って飛ばす」のは禁止：必ず実行ログに残る形で警告し、件数も数える。
+// ただし全体は落とさない（1ファイルの欠けで他の状態ファイルの同期まで
+// 道連れにしない。2026-12-21・22 に reaction 3件の未種まきで schedule
+// 実行が2日連続で失敗したのが実例）。
+function warnMissing(name, detail) {
+  warned++;
+  console.error(`★★★ 警告 ★★★ state-sync ${mode}: ${name} が Drive 側にありません。${detail}`);
+  console.log(`::warning::state-sync ${mode}: ${name} が Drive 側にありません。${detail}`);
+}
 for (const [rel, name] of STATE_FILES) {
   const local = path.join(root, rel);
   if (mode === 'download') {
     const id = await findId(name);
-    if (!id) { skipped++; continue; }   // 初回は Drive 側に無いのが正常（その段の初回実行で作られる）
+    if (!id) {
+      // Drive 側に無いファイルは「空から始める」扱いにして落とさない。
+      // 初回は Drive 側に無いのが正常（その段の初回実行で作られる）が、
+      // 既存のはずのファイルが消えている場合もあり得るため、無言では
+      // 通さず必ず警告としてログに残す。
+      warnMissing(name, 'このファイルは空から始める扱いにします（初回、または種まき未実施の可能性があります）');
+      skipped++; continue;
+    }
     const res = await drive.files.get({ fileId: id, alt: 'media' }, { responseType: 'arraybuffer' });
     const buf = Buffer.from(res.data);
     // 空の状態ファイルで段を壊さない（fail-closed）：空なら写さず、段側の
@@ -73,16 +90,19 @@ for (const [rel, name] of STATE_FILES) {
     if (!fs.existsSync(local)) { skipped++; continue; }
     const media = { mimeType: 'application/octet-stream', body: fs.createReadStream(local) };
     const id = await findId(name);
-    if (id) await drive.files.update({ fileId: id, media });
+    if (id) { await drive.files.update({ fileId: id, media }); moved++; }
     else {
       // サービスアカウントは新規ファイルを作れない（容量を持たないため
       // 403 storageQuotaExceeded）。状態ファイルは先に利用者アカウントで
-      // フォルダへ用意（種まき）しておき、ここでは更新だけが正常経路。
-      // 無い場合は理由を明示して止める（無言で欠けたまま進めない）。
-      console.error(`state-sync upload: ${name} が Drive 側にありません。サービスアカウントは新規作成できないため、先に種まき（利用者アカウントでのアップロード）が必要です`);
-      process.exit(1);
+      // フォルダへ用意（種まき）しておくのが前提で、ここでは更新だけが
+      // 正常経路。無い場合は、そのファイルだけを大きな警告を出して飛ばし、
+      // ステップ全体は失敗させない（種まきは別途必要なので警告は残す）。
+      warnMissing(name, 'サービスアカウントは新規作成できないため、このファイルの保存を飛ばしました。先に種まき（利用者アカウントでのアップロード）が必要です');
     }
-    moved++;
   }
 }
-console.log(`state-sync ${mode}: 移動 ${moved} 件・対象なし ${skipped} 件`);
+console.log(`state-sync ${mode}: 移動 ${moved} 件・対象なし ${skipped} 件・警告 ${warned} 件`);
+if (warned > 0) {
+  console.error(`★★★ 警告 ★★★ state-sync ${mode}: Drive 側に無いファイルが ${warned} 件ありました（上の警告行を確認。全体は落としていません）`);
+  console.log(`::warning::state-sync ${mode}: Drive 側に無いファイルが ${warned} 件ありました`);
+}
