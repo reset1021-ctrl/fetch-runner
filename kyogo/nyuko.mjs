@@ -16,14 +16,20 @@ const AREA = { SVRN: '2001001', Feuille_Shop: '2001003' };   // ほかの店は 
 const ids = new Map(readCsv(readFileSync(HERE + 'bangou.csv', 'utf8')).slice(1).map(r => [r[0] + '|' + N(r[1]), r]));
 const HEAD = ['管理番号', '店', '品番', 'ブランド', '商品名', '仕入URL', '仕入価格', '通貨', '送料', '関税見込み', '為替', '原価', 'BUYMA最安', '予定価格', '利益', '判定', '判定理由', '追加日時', '送信状態（待ち・送信中・済み・注意）', '種別（新規出品・既存の値下げ）', '最安確認の日時', '仕入在庫の最終確認日時', '送信用JSON', '見送り理由'];
 const [h, ...rows] = readCsv(readFileSync(a.in, 'utf8')), ok = [], ng = [], seen = new Set(), now = new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16).replace('T', ' ');
+// 同じ番号に呼び名がいくつもある（3022＝スウェットパンツ・カーゴパンツ・パンツ など）。商品名に合う呼び名を選び、無ければ広い呼び名にする
+const WIDE = { 3022: 'パンツ', 3061: 'ジャケット' };
+const kindOf = (cat, t) => { const k = CAT.filter(x => cat && (x[1] === cat || x[2] === cat)); if (!k.length) return null; const m = k.find(x => x[0].test(t)), b = [...(m || k[0])]; if (!m && WIDE[cat]) b[3] = WIDE[cat]; if (cat === 3322 && /derby|oxford|stringat|lace.?up/i.test(t)) b[3] = 'レザーシューズ'; return b; };
+// 商品名がはっきり別の種類を指すのに番号が違う行は、作らずに知らせる
+const CLASH = [[/t-shirt/i, [3001, 3260]], [/card ?holder/i, [3113, 3411]], [/denim|jean/i, [3024, 3281, 3061, 9821, 3020, 3022, 9807, 3023, 3282, 3040, 3007, 3263, 3060, 3300]]];
 const split = s => String(s || '').split('|').map(x => x.trim()).filter(Boolean);
 for (const r of rows) {
   const g = k => String(r[h.indexOf(k)] ?? '').trim(), shop = g('店'), sku = g('品番'), id = ids.get(shop + '|' + N(sku)), why = [];
   const cost = num(g('原価')), price = num(g('予定価格')), min = num(g('BUYMA最安')), cat = num(g('種類番号')) || (id && Number(id[3])), brandId = id && Number(id[2]);
-  const ce = g('店の色'), col = COLOR.find(x => x[1] === ce) || COLOR.find(x => x[0].test(ce)), kind = CAT.find(x => x[1] === cat || x[2] === cat), sizes = split(g('サイズ')), images = split(g('写真'));
+  const ce = g('店の色'), col = COLOR.find(x => x[1] === ce) || COLOR.find(x => x[0].test(ce)), kind = kindOf(cat, g('商品名')), sizes = split(g('サイズ')), images = split(g('写真'));
   const profit = cost !== null && price !== null ? profitOf(price, cost) : null, ref = `${shop}-${N(sku)}`;
   if (FORBIDDEN_SHOPS.has(shop)) why.push('出してはいけない店');
-  if (!brandId) why.push('ブランド番号が無い'); if (!kind) why.push('種類番号が決まらない'); if (!col) why.push('店の色が読めない：' + (ce || '空'));
+  if (!brandId) why.push('ブランド番号が無い'); if (!kind) why.push('種類番号が決まらない'); { const x = CLASH.find(z => z[0].test(g('商品名'))); if (x && cat && !x[1].includes(cat)) why.push(`商品名と種類番号が合わない（${cat}。候補 ${x[1].slice(0, 2).join('か')}）`); }
+  if (!col) why.push('店の色が読めない：' + (ce || '空'));
   if (!g('ブランド') || !g('商品名')) why.push('ブランドか商品名が空'); if (!/^https:\/\//.test(g('仕入URL'))) why.push('仕入URLが無い');
   if (!images.length) why.push('写真が無い'); if (images.some(u => !/^https:\/\//.test(u))) why.push('写真の住所がhttpsでない'); if (images.some(farfetchImage)) why.push('FARFETCHの写真');
   if (!sizes.length && kind && !kind[5]) why.push('サイズが空'); if (!g('仕入在庫の最終確認日時')) why.push('在庫の確認日時が空');
