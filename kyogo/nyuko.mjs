@@ -20,7 +20,7 @@ const [h, ...rows] = readCsv(readFileSync(a.in, 'utf8')), ok = [], ng = [], seen
 const WIDE = { 3022: 'パンツ', 3061: 'ジャケット' };
 const kindOf = (cat, t) => { const k = CAT.filter(x => cat && (x[1] === cat || x[2] === cat)); if (!k.length) return null; const m = k.find(x => x[0].test(t)), b = [...(m || k[0])]; if (!m && WIDE[cat]) b[3] = WIDE[cat]; if (cat === 3322 && /derby|oxford|stringat|lace.?up/i.test(t)) b[3] = 'レザーシューズ'; return b; };
 // 商品名がはっきり別の種類を指すのに番号が違う行は、作らずに知らせる
-const CLASH = [[/t-shirt/i, [3001, 3260]], [/card ?holder/i, [3113, 3411]], [/denim|jean/i, [3024, 3281, 3061, 9821, 3020, 3022, 9807, 3023, 3282, 3040, 3007, 3263, 3060, 3300]]];
+const CLASH = [[/t-shirt/i, [3001, 3260]], [/card ?holder/i, [3113, 3411]]];
 const split = s => String(s || '').split('|').map(x => x.trim()).filter(Boolean);
 for (const r of rows) {
   const g = k => String(r[h.indexOf(k)] ?? '').trim(), shop = g('店'), sku = g('品番'), id = ids.get(shop + '|' + N(sku)), why = [];
