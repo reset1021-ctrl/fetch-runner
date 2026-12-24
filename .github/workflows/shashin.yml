@@ -1,0 +1,19 @@
+name: shashin
+# 写真を番号付きで並べた表を作る。手動起動だけ
+on:
+  workflow_dispatch:
+    inputs:
+      input: { description: '一覧', required: true, default: 'kyogo/shashin.csv' }
+concurrency: { group: shashin, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  narabe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pillow && python kyogo/shashin.py "$IN" out
+        env: { IN: '${{ inputs.input }}' }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shashin, path: out/ }
