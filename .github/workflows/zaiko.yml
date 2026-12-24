@@ -1,0 +1,21 @@
+name: zaiko
+# 出品候補の在庫・値段・写真を店の商品データで確かめる。手動起動だけ
+on:
+  workflow_dispatch:
+    inputs:
+      input: { description: '候補の一覧', required: true, default: 'kyogo/zaiko-tameshi.csv' }
+concurrency: { group: zaiko, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  yomu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - env: { IN: '${{ inputs.input }}' }
+        run: node kyogo/zaiko.mjs --in "$IN" --out out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: zaiko, path: out/ }

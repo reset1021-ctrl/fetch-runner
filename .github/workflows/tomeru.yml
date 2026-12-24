@@ -15,6 +15,12 @@ on:
       shop:
         description: '店の安全装置（一覧方式はカンマ区切りで複数可）'
         default: 'thebs'
+      zaiko:
+        description: '仕入れ先で買える物を外すか（yes＝外す／no＝入れ替えのための停止なので見ない）'
+        default: 'yes'
+      nokosu:
+        description: '止めない商品IDの一覧ファイル名（ほしい・カートが付いた物。空なら無し）'
+        default: ''
 permissions:
   contents: read
   id-token: write
@@ -46,3 +52,5 @@ jobs:
           TO: '2026-12-16 07:18'
           SHOP: ${{ inputs.shop }}
           EXPECT: ${{ inputs.expect }}
+          ZAIKO: ${{ inputs.zaiko }}
+          NOKOSU: ${{ inputs.nokosu }}

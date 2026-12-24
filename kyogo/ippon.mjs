@@ -14,7 +14,7 @@ if (a.part) { const [i, k] = a.part.split('/').map(Number), z = Math.ceil(rows.l
 const csv = join(out, 'kekka.csv'), cell = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
 writeFileSync(csv, '品番,他店最安,他店の数,最安の店,時刻,応答,メモ\n');
 const norm = s => String(s).normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '');
-let n = 0, stop = '', at = 0, warui = 0; const t0 = Date.now(), ac = new AbortController();
+let n = 0, stop = '', at = 0, warui = 0, kara = 0; const t0 = Date.now(), ac = new AbortController();
 async function lane(no) {
  let next = Date.now() + Math.round(gap * no / hon);   // 出だしを少しずつずらす
  while (at < rows.length && !stop) {
@@ -31,10 +31,11 @@ async function lane(no) {
   const title = (body.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '';
   if (st === 403 || st === 429) stop = '断られた（' + st + '）';
   else if (st === 200 && title.includes('ブランド通販のBUYMA') && !norm(title).includes(norm(sku))) memo = '別の語の検索になった（題名：' + title.trim().slice(0, 40) + '）';   // BUYMAの普通のページ。断りではないので止めない（12/23 08:47 品番の「/」で止まった直し）
+  else if (st === 200 && !body.trim()) { kara++; memo = '中身が空のページ'; if (kara >= 3) stop = '中身が空のページが3回返った'; }   // 12/23 17:43 に1回あった。断りの文も無いので1回では止めず、続くなら止める
   else if (st === 200 && !title.includes('ブランド通販のBUYMA')) stop = '品番の検索ページではない物が返った（題名：' + title.trim().slice(0, 60) + '）';
   else if (st === 200) { m = buymaSearch(body, sku, brand); if (!m.cnt) memo = /class="[^"]*\bproduct\b/.test(body) ? '合う他店なし' : '出品の並びなし'; if (norm(sku).length < 10 && !brand) memo += '・短い品番でブランド不明のため要確認'; }
   else if (st !== 'ERR') memo = '読めない（' + st + '）';
-  warui = st === 200 || st === 404 ? 0 : warui + 1; if (!stop && warui >= 5) stop = '続けて5件読めない（最後 ' + st + '）';   // 相手の調子が悪い時も続けない
+  warui = (st === 200 && body.trim()) || st === 404 ? 0 : warui + 1; if (!stop && warui >= 5) stop = '続けて5件読めない（最後 ' + st + '）';   // 相手の調子が悪い時も続けない
   if (m) appendFileSync(join(out, 'ichiran.jsonl'), JSON.stringify({ q: sku, x: m.list.map(e => [e.p, e.shop, e.id, e.nm]) }) + '\n');   // 並んだ他店を全部残す（色の照らし合わせは後で手元でやる。読み直さないため）
   if (a['save-body'] === 'yes' || stop) writeFileSync(join(out, `${String(my).padStart(5, '0')}.html`), body);
   appendFileSync(csv, [sku, m ? m.min : '', m ? m.cnt : '', m ? m.shop : '', new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 19).replace('T', ' '), st, stop || memo].map(cell).join(',') + '\n');
