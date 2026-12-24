@@ -7,8 +7,9 @@ stop=set()
 for s in range(0,len(R),N):
     P=R[s:s+N];S=Image.new('RGB',(W*C,H*((len(P)+C-1)//C)),'white');d=ImageDraw.Draw(S)
     for i,r in enumerate(P):
-        x,y=i%C*W,i//C*H;u=r['url'];h=u.split('/')[2]
+        x,y=i%C*W,i//C*H;u=r['url'];h=(u.split('/')+['','',''])[2];r['no']=r['no']+(' '+r['fuda'] if r.get('fuda') else '')
         try:
+            if not u:raise Exception('なし')
             if h in stop:raise Exception('stop')
             if 'cdn.shopify' in u or '/cdn/shop/' in u:u+=('&' if '?' in u else '?')+'width=360'
             b=urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'KyogoFetcher/1.0 (price check program)'}),timeout=30).read()
@@ -16,6 +17,6 @@ for s in range(0,len(R),N):
         except Exception as e:
             bad.append((r['no'],str(e)[:60]))
             if getattr(e,'code',0) in(403,429):stop.add(h)
-        d.text((x+4,y+2),r['no'],fill='red',font=f);time.sleep(.25)
+        d.text((x+4,y+2),r['no'],fill='red',font=f);time.sleep(.6 if 'buyma' in h else .25)
     S.save(f'{out}/hyo{s//N+1:02d}.jpg',quality=86)
 print(len(R),'読めない',bad)
