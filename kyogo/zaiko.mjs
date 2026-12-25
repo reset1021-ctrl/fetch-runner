@@ -12,7 +12,8 @@ await Promise.all(Object.entries(by).map(async ([shop, L]) => { for (const [, sk
   if (stop[shop]) { out.push({ shop, sku, memo: '店に断られたため読んでいない' }); continue; }
   const o = { shop, sku, at: new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16).replace('T', ' ') };
   try { if (!url[shop]) throw new Error('店の住所が無い');
-    let hit = null; for (const q of [code && code.split('-')[0], sku, sku.split(' ')[0]].filter((x, i, z) => x && z.indexOf(x) === i)) {
+    let hit = null; if (/^https:/.test(code || '')) { hit = await get(shop, code + '.js'); await sleep(2000); }   // 3列目が商品ページの住所なら、探さず直接読む
+    for (const q of hit ? [] : [code && code.split('-')[0], sku, sku.split(' ')[0]].filter((x, i, z) => x && z.indexOf(x) === i)) {
       const s = await get(shop, `${url[shop]}/search/suggest.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=6&resources[options][fields]=title,variants.sku,tag,product_type,vendor,body`); await sleep(2000);
       const P = s.resources?.results?.products || []; o.n = P.length; for (const p of P) { const j = await get(shop, `${url[shop]}/products/${p.handle}.js`); await sleep(2000); const all = N([j.handle, j.title, j.description, ...(j.tags || []), ...j.variants.flatMap(v => [v.sku, v.barcode])].join('|')); if (all.includes(N(sku)) || (code && all.includes(N(code.split('-')[0])))) { hit = j; break; } }
       if (hit) break; }
