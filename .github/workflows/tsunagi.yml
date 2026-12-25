@@ -1,0 +1,33 @@
+name: tsunagi
+# 仕入れ先の在庫と値段の変化から、止める物・値段が合わなくなった物を表に書く（2026-12-25 Claude）。
+# BUYMAのページは読まない（PRESENCE_NO_FETCH=1）。BUYMAへ何も送らない。今は手で起動する時だけ
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency: { group: tsunagi, cancel-in-progress: false }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: node --max-old-space-size=6000 ichihon.mjs
+        env:
+          TSUNAGI: '1'
+          PRESENCE_NO_FETCH: '1'
+          LIVE: 'no'
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
+          MASTER_ID: '1ikaGd-Fp_7UQ2Yw8x7HR2JmfSHULLcsOD3YiwV_bxXQ'
+          POOL_ID: '1gbmcK7zG3sSvfucSdPuCaGIs7WIR-fKkvZbXlJD7tLI'
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
+          API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'

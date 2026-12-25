@@ -180,6 +180,26 @@ async function main() {
     if (!N(c.sku) && it) c.sku = it.sku; if (!N(c.sku)) { c.state = 'hold'; c.why = '品番が分からない'; }
   }
 
+  // つなぎ（2026-12-25 Claude）：仕入れ先の今の在庫と値段だけで、止める物・値段が合わなくなった物を出す。BUYMAのページは読まない（tsunagi.yml は PRESENCE_NO_FETCH=1 で動かす）。ここでは表に書くだけで、何も送らない
+  if (process.env.TSUNAGI) {
+    for (const sh of names) { const xs = cur.filter(c => c.shop === sh), g = xs.filter(c => c.why === '仕入れ先から消えた'); if (g.length >= 5 && g.length > xs.length * 0.3) for (const c of g) { c.state = 'hold'; c.why = '店の表とまとめて合わない（確かめが要る）'; } }
+    const kubun = c => {
+      const h = c.m_at ? hoursAgo(c.m_at) : null, old = h !== null && h > 30;
+      if (c.state === 'stop' && c.why === '仕入れ先で在庫なし') return old ? '確かめる：在庫なしだが見たのが古い' : '止める：仕入れ先で売り切れ';
+      if (c.state === 'stop') return '確かめる：' + c.why;
+      if (c.state === 'hold') return '確かめる：' + c.why;
+      if (!c.now) return '確かめる：今の売り値が分からない';
+      const g = profitOf(c.now, c.cost); c.g = g;
+      if (old) return '確かめる：見たのが30時間より前';
+      return g < 0 ? '値上がり：今の売り値だと赤字' : g <= 1000 ? '値上がり：利益が1,000円以下' : 'そのまま';
+    };
+    const n = {}, m = {}, rows = []; for (const c of cur) { const k = kubun(c); n[k] = (n[k] || 0) + 1; (m[c.shop || '不明'] ??= {})[k.split('：')[0]] = ((m[c.shop || '不明'] || {})[k.split('：')[0]] || 0) + 1; if (k !== 'そのまま') rows.push([k, c.id, c.shop || '', c.sku || '', c.name || '', c.now ?? '', c.old ?? '', c.cost ? Math.round(c.cost) : '', c.g ?? '', c.m_stock || '', c.m_price ?? '', c.m_cur || '', c.m_at || '', c.view || 0, c.wish || 0, c.url || '']); }
+    rows.sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0);
+    const tot = Object.values(n).reduce((a, x) => a + x, 0); if (tot !== cur.length) throw new Error('内訳の合計が合わない');
+    await replaceAll(OUT, 'つなぎ', ['区分', '商品ID', '仕入れ先', '品番', '商品名', '今の売り値', '前の原価', '今の原価', '今の利益', '在庫', '仕入れ値', '通貨', '仕入れ先を見た時刻', '見られた回数', 'ほしい', '仕入れ先のページ', '書いた時刻 ' + jst()], rows);
+    say(`つなぎ：今の出品 ${cur.length}件の内訳 ${JSON.stringify(n)}`); say('つなぎ：店ごと ' + JSON.stringify(m)); return;
+  }
+
   // 注文の一覧は orders.mjs が公式の受注APIから書く。ここでは注文の確認が止まっていないかだけを見張る
   { const b = (await read(OUT, "'動作'!A2:C", false))[0] || [], h = num(b[1]) ? (Date.now() - num(b[1])) / 36e5 : null; say(`窓口の記録にある注文 ${orders.length}件・注文の確認は ${h === null ? '記録なし' : Math.round(h * 60) + '分前'}`); if (h === null || h > 2) await append(ORD, '注文', ['知らせの時刻', '取引ID', '状態', '商品ID', '仕入れ先', '品番', '商品名'], [[jst(), '注文の確認', '異常', '', '', '', '注文の確認が2時間以上動いていない']]).catch(() => { }); }
   say('サイズごとの在庫の対象 ' + JSON.stringify(sk));
