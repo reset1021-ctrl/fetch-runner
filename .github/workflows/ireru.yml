@@ -1,0 +1,23 @@
+name: ireru
+on:
+  workflow_dispatch:
+    inputs:
+      mode: { description: 'plan＝数えるだけ／yes＝書く', default: 'plan' }
+      kensu: { description: '件数の安全装置', required: true }
+      data: { description: '行の中身', required: true }
+permissions: { contents: read, id-token: write }
+concurrency: { group: ireru, cancel-in-progress: false }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - run: node kyogo/ireru.mjs
