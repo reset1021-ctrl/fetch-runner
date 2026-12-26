@@ -1,7 +1,9 @@
 name: tsunagi
 # 仕入れ先の在庫と値段の変化から、止める物・値段が合わなくなった物を表に書く（2026-12-25 Claude）。
-# BUYMAのページは読まない（PRESENCE_NO_FETCH=1）。BUYMAへ何も送らない。今は手で起動する時だけ
+# BUYMAのページは読まない（PRESENCE_NO_FETCH=1）。売り切れと確かめられた出品だけを公式の窓口で停止する（毎日6:05と18:05）
 on:
+  schedule:
+    - cron: '5 9,21 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,3 +33,18 @@ jobs:
           RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'
           API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
+          TEISHI_FILE: 'jidou-teishi.csv'
+      - name: teishi
+        run: |
+          N=$(grep -c . jidou-teishi.csv || true); echo "売り切れ ${N}件"
+          if [ "$N" = "0" ]; then exit 0; fi
+          export EXPECT=$N SHOP=$(cut -d, -f2 jidou-teishi.csv | sort -u | paste -sd, -)
+          node tomeru.mjs
+        env:
+          OUT: '1SY3XPhRK1l4wd4auqPsWsi_VRdRvorAv55nLE6680PU'
+          RAW_SHEET_ID: '19tODooqSdTOewUmU2MhuXk8GcpOsh-3tOarP_S-SHhs'
+          API_LOG: '1AvFIWQPXvjT1zzwNu1dSSPO9bJuaf6m8e4Zj8mTgDJM'
+          MODE: 'yes'
+          LIST: 'jidou-teishi.csv'
+          ZAIKO: 'yes'
+          KAKUJITSU: '1'

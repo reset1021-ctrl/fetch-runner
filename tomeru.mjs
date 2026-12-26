@@ -34,7 +34,7 @@ if (LIST) {
     // ZAIKO=no（2026-12-24）：入れ替えのために止める時は、仕入れ先で買える物も止める対象なので在庫は見ない
     if (ZAIKO !== 'no') for (const t of T) { const a = await alive(t); if (a === '買える') back.push(t); else if (a === '未確認') unknown.push(t); await sleep(500); }
     console.log(`在庫の取り直し：戻っていた（外す） ${back.length}件${back.length ? '：' + back.map(t => t.id).join(',') : ''}・取り直せなかった（外さない） ${unknown.length}件`);
-    const S0 = T.filter(t => !back.includes(t) && !nokosu.has(t.id));   // NOKOSU＝「ほしい」かカートが付いた商品の一覧。載っている物は止めない
+    const S0 = T.filter(t => !back.includes(t) && !nokosu.has(t.id) && !(process.env.KAKUJITSU === '1' && unknown.includes(t)));   // NOKOSU＝「ほしい」かカートが付いた商品の一覧。載っている物は止めない
     console.log(`「ほしい」かカートがあるので残す ${T.filter(t => nokosu.has(t.id)).length}件`);
     console.log(`外した後の対象 ${S0.length}件（EXPECT は ${EXPECT} から ${Number(EXPECT) - back.length} に下がる）`);
     const kv = await read(RAW, "'送信の合言葉'!A1:A2"), tk = JSON.parse(await (await fetch(`${kv[1][0]}?op=ghjobs&n=0&key=${encodeURIComponent(kv[0][0])}`, { signal: AbortSignal.timeout(90000) })).text()).token; if (!tk) throw new Error('鍵をもらえない');

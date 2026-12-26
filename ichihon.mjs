@@ -197,6 +197,9 @@ async function main() {
     rows.sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0);
     const tot = Object.values(n).reduce((a, x) => a + x, 0); if (tot !== cur.length) throw new Error('内訳の合計が合わない');
     await replaceAll(OUT, 'つなぎ', ['区分', '商品ID', '仕入れ先', '品番', '商品名', '今の売り値', '前の原価', '今の原価', '今の利益', '在庫', '仕入れ値', '通貨', '仕入れ先を見た時刻', '見られた回数', 'ほしい', '仕入れ先のページ', '書いた時刻 ' + jst()], rows);
+    if (process.env.TEISHI_FILE) {   // 自動の停止へ渡す一覧（2026-12-26 陽貴さんの指示）。売り切れだけ。出品の5％を超えたら店の読み取りの故障を疑い、渡さない
+      const t = rows.filter(r => r[0] === '止める：仕入れ先で売り切れ'), many = t.length > cur.length * 0.05;
+      (await import('node:fs')).writeFileSync(process.env.TEISHI_FILE, many ? '' : t.map(r => [r[1], r[2], r[3]].join(',') + '\n').join('')); if (many) { say(`売り切れが ${t.length}件で多すぎるため、停止へ渡さない`); process.exitCode = 1; } }
     say(`つなぎ：今の出品 ${cur.length}件の内訳 ${JSON.stringify(n)}`); say('つなぎ：店ごと ' + JSON.stringify(m)); return;
   }
 
