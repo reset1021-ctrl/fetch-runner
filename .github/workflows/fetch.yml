@@ -119,4 +119,5 @@ jobs:
         run: |
           sleep 60
           gh workflow run fetch.yml -R "$GITHUB_REPOSITORY" -f mode=hourly
+          gh workflow run tsunagi.yml -R "$GITHUB_REPOSITORY" -f auto=yes || true   # 売り切れの自動停止。その回（6:05・18:05）の分がまだの時だけ動く
           echo "次の回を呼んだ（$(TZ=Asia/Tokyo date '+%m/%d %H:%M')）"

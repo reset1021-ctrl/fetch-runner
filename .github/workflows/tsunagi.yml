@@ -4,10 +4,9 @@ name: tsunagi
 on:
   schedule:
     - cron: '5 9,21 * * *'
-  workflow_run:   # 時刻の起動は飛ぶ事がある（12/27 6:05に動かなかった）。店の読み取りが終わるたびに見て、その回の分がまだなら動かす。1日2回は変えない
-    workflows: ['fetch']
-    types: [completed]
   workflow_dispatch:
+    inputs:
+      auto: { description: 'yes＝その回の分がまだの時だけ動く（店の読み取りの鎖が呼ぶ。時刻の起動は飛ぶ事がある。1日2回は変えない）', default: 'no' }
 permissions:
   contents: read
   id-token: write
@@ -20,9 +19,9 @@ jobs:
     outputs: { yaru: '${{ steps.m.outputs.yaru }}' }
     steps:
       - id: m
-        env: { GH_TOKEN: '${{ github.token }}', EV: '${{ github.event_name }}', RP: '${{ github.repository }}' }
+        env: { GH_TOKEN: '${{ github.token }}', EV: '${{ github.event_name }}', AUTO: '${{ inputs.auto }}', RP: '${{ github.repository }}' }
         run: |
-          if [ "$EV" = workflow_dispatch ]; then echo yaru=yes >> $GITHUB_OUTPUT; exit 0; fi
+          if [ "$EV" = workflow_dispatch ] && [ "$AUTO" != yes ]; then echo yaru=yes >> $GITHUB_OUTPUT; exit 0; fi
           H=$((10#$(date -u +%H%M))); D=$(date -u +%F)
           if [ $H -ge 2105 ]; then S="${D}T21:05:00Z"; elif [ $H -ge 905 ]; then S="${D}T09:05:00Z"; else S="$(date -u -d yesterday +%F)T21:05:00Z"; fi
           N=0; for i in $(gh api "repos/$RP/actions/workflows/tsunagi.yml/runs?per_page=50&created=>=$S" -q ".workflow_runs[]|select(.id!=$GITHUB_RUN_ID)|.id"); do
