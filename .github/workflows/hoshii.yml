@@ -1,0 +1,17 @@
+name: hoshii
+on:
+  workflow_dispatch:
+    inputs:
+      list: { description: '商品IDの一覧', required: true }
+permissions: { contents: read }
+concurrency: { group: ippon, cancel-in-progress: false }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: node kyogo/hoshii.mjs
+        env: { LIST: '${{ inputs.list }}' }
