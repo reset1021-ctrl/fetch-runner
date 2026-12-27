@@ -1,0 +1,17 @@
+name: hp
+# 自社サイトの全ページの文を読む。手動起動だけ
+on: { workflow_dispatch: {} }
+concurrency: { group: hp, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  toru:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: node hp/moji.mjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: hp, path: out/, retention-days: 5 }
