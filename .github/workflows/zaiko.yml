@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       input: { description: '候補の一覧', required: true, default: 'kyogo/zaiko-tameshi.csv' }
-concurrency: { group: zaiko, cancel-in-progress: false }
+concurrency: { group: 'zaiko-${{ inputs.input }}', cancel-in-progress: false }
 permissions: { contents: read }
 jobs:
   yomu:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - env: { IN: '${{ inputs.input }}' }
-        run: node kyogo/zaiko.mjs --in "$IN" --out out
+        run: case "$IN" in *thebs*) node kyogo/thebs.mjs "$IN";; *) node kyogo/zaiko.mjs --in "$IN" --out out;; esac
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: zaiko, path: out/ }
