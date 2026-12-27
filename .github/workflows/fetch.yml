@@ -91,6 +91,7 @@ jobs:
           SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
           SUPPLIER_WATCH_STAMP_LOCAL_ID: ${{ vars.SUPPLIER_WATCH_STAMP_LOCAL_ID }}
           SUPPLIER_WATCH_STAMP_GITHUB_ID: ${{ vars.SUPPLIER_WATCH_STAMP_GITHUB_ID }}
+          SUPPLIER_WATCH_SOURCE: 'github-actions'  # 2026-12-21 GitHub移行済み。未設定だと凍結したlocal-vm印を読んで誤報する
           LEDGER_SHEET_ID: '1Fn--wS2srS6QruCFAonG10ONJCwepn0X_xZOYKgGDuk'   # ★台帳専用スプレッドシートのIDをここへ（空の間は旧巡回のまま）
           MAX_MIN: '50'
           PART: ${{ needs.plan.outputs.part }}
@@ -104,6 +105,7 @@ jobs:
           SUPPLIER_WATCH_STATE_FOLDER_ID: ${{ vars.SUPPLIER_WATCH_STATE_FOLDER_ID }}
           SUPPLIER_WATCH_STAMP_LOCAL_ID: ${{ vars.SUPPLIER_WATCH_STAMP_LOCAL_ID }}
           SUPPLIER_WATCH_STAMP_GITHUB_ID: ${{ vars.SUPPLIER_WATCH_STAMP_GITHUB_ID }}
+          SUPPLIER_WATCH_SOURCE: 'github-actions'  # 2026-12-21 GitHub移行済み。未設定だと凍結したlocal-vm印を読んで誤報する
           GH_TOKEN: ${{ github.token }}
   next:
     # 鎖：mode=hourly で動いた回だけが、終わったら次の回を呼ぶ（時刻表や送った時の回は呼ばないので、鎖は1本のまま）

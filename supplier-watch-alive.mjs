@@ -169,7 +169,10 @@ export async function fetchWatchStamp(source = 'local-vm') {
  * 印が読めたら古さの判定、設定不足なら設定の異常行、一時エラーなら無行。 */
 export async function checkSupplierWatch(rows0, now = Date.now()) {
   try {
-    const { stamp, problem } = await fetchWatchStampStatus(process.env.SUPPLIER_WATCH_SOURCE || 'local-vm');
+    // 既定は github-actions（2026-12-21 移行完了）。local-vm 印は移行で凍結しており、
+    // 既定が local-vm のままだと env 設定漏れのたびに「止まっている」誤報が続く
+    // （2026-12-22〜27 に最終成功 12/21 08:53 の異常メールが繰り返し出た実例）。
+    const { stamp, problem } = await fetchWatchStampStatus(process.env.SUPPLIER_WATCH_SOURCE || 'github-actions');
     if (stamp) return watchAliveRows(rows0, stamp, now);
     return watchConfigRows(rows0, problem, now);
   } catch { return []; }
