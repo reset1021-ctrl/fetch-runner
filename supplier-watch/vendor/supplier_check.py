@@ -40,7 +40,7 @@ import subprocess, tempfile, os
 SIZE_NAMES = {"size", "taglia", "taille", "größe", "talla"}
 
 
-def fetch(url, method="GET", timeout=25):
+def fetch(url, method="GET", timeout=25, extra=()):
     """(status, headers_dict_lower, body_bytes) を返す。リダイレクトは追わない。"""
     # 試し実行では外へ取りに行かないスイッチ（PRESENCE_NO_FETCH=1・fetch-runner/no-fetch.mjs と同じ決まり）
     if os.environ.get("PRESENCE_NO_FETCH") == "1":
@@ -52,6 +52,7 @@ def fetch(url, method="GET", timeout=25):
                "-o", body_path, "-D", "-", "-w", "\n__STATUS__%{http_code}"]
         if method == "HEAD":
             cmd.append("-I")
+        cmd += list(extra)
         cmd.append(url)
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0 and "__STATUS__" not in r.stdout:

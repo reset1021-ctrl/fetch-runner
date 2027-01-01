@@ -260,6 +260,10 @@ def same_product_page(a, b):
     return bool(h(x)) and h(x) == h(y) and dom(x) == dom(y)
 
 
+# 言葉の設定（Accept-Language）が無いと、売っている商品でも一覧ページへ飛ばされる（2027-01-02 実測：
+# 無し＝301で一覧へ／有り＝200で InStock、ブラウザでも買える）。売っている物を「消えた」と誤らないため必ず付ける
+THEBS_HEAD = ("-A", "KyogoFetcher/1.0 (price check program)", "-H", "Accept: */*",
+              "-H", "Accept-Language: *", "--compressed")
 THEBS_GAP = 9   # 店の決まりは10秒に1件。巡回側の2秒と合わせて11秒
 
 
@@ -305,7 +309,7 @@ def check_thebs(row, url, out):
     あるため使わず、商品ページを1回だけ読む（2027-01-02）。"""
     time.sleep(THEBS_GAP)
     try:
-        status, headers, body = sc.fetch(url)
+        status, headers, body = sc.fetch(url, extra=THEBS_HEAD)
     except Exception as e:
         out["note"] = f"取得失敗 {e!r}"
         return out

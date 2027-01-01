@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - env: { IN: '${{ inputs.input }}' }
-        run: case "$IN" in *mitame-z*) bash kyogo/mitame-thebs.sh "$IN";; *mitame*) python3 kyogo/mitame.py "$IN";; *shouhin*) node kyogo/shouhin.mjs "$IN";; *thebs*) node kyogo/thebs.mjs "$IN";; *) node kyogo/zaiko.mjs --in "$IN" --out out;; esac
+        run: case "$IN" in *mitame*) python3 kyogo/mitame.py "$IN";; *shouhin*) node kyogo/shouhin.mjs "$IN";; *thebs*) node kyogo/thebs.mjs "$IN";; *) node kyogo/zaiko.mjs --in "$IN" --out out;; esac
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: zaiko, path: out/ }

@@ -15,7 +15,7 @@ assert S("https://www.g.com/products/a", "https://g.com/products/a")
 assert not S("https://g.com/products/a", "https://g.com/products/b") and not S("https://g.com/products/a", "https://h.com/products/a") and not S("https://g.com/x", "https://g.com/y")
 P = '<script type="application/ld+json">{"@type":"Product","sku":"AB1","offers":{"price":"100","availability":"https://schema.org/%s"}}</script><label class="size-element" data-size-suggested="48 (IT)">x</label><label class="size-element disabled" data-size-suggested="50 (IT)">x</label>'
 w.THEBS_GAP = 0; row = {"shop": "THEBS", "sku": "AB-1", "supplier_url": "https://www.thebs.com/it/a-12345"}
-def go(st, body="", h={}): w.sc.fetch = lambda u, method="GET", timeout=25: (st, h, body.encode()); return w.check_price(dict(row), 0)
+def go(st, body="", h={}): w.sc.fetch = lambda u, method="GET", timeout=25, extra=(): (st, h, body.encode()); return w.check_price(dict(row), 0)
 o = go(200, P % "InStock"); assert (o["verdict"], o["price_avail_min"], o["sizes_in_stock"]) == ("in_stock", 100.0, "48 (IT)"), o
 assert go(200, P % "OutOfStock")["verdict"] == "sold_out" and go(200, "<html>")["verdict"] == "unknown"
 assert go(302, h={"location": "/it/donna/portafogli"})["verdict"] == "gone" and go(429)["blocked"]
