@@ -201,7 +201,7 @@ def merge_rows(rows, adds):
     ids = {r.get("buyma_id") for r in rows if r.get("buyma_id")}
     keys = {(r.get("shop"), norm(r.get("sku"))) for r in rows if r.get("source") == "出品中"}
     shops = {r.get("shop") for r in rows if r.get("shop")}
-    out, skip = [], {"id": 0, "key": 0, "bad": 0}
+    out, skip = [], {"id": 0, "key": 0, "bad": 0, "swap": 0}
     for a in adds:
         k = (a.get("shop"), norm(a.get("sku")))
         if (not a.get("buyma_id") or k[0] not in shops or not k[1]
@@ -210,7 +210,15 @@ def merge_rows(rows, adds):
         elif a["buyma_id"] in ids:
             skip["id"] += 1
         elif k in keys:
-            skip["key"] += 1
+            # 出し直しで商品番号だけ変わった物：足す行の replace_id が今の行の番号と同じ時だけ、番号と住所を入れ替える
+            old = [r for r in rows if r.get("source") == "出品中" and a.get("replace_id")
+                   and r.get("buyma_id") == a["replace_id"] and (r.get("shop"), norm(r.get("sku"))) == k]
+            if old:
+                old[0].update({c: a[c] for c in ("buyma_id", "name", "supplier_url")})
+                ids.add(a["buyma_id"])
+                skip["swap"] += 1
+            else:
+                skip["key"] += 1
         else:
             ids.add(a["buyma_id"])
             keys.add(k)
@@ -240,7 +248,7 @@ def add_targets(drive, folder_id, root):
                 with open(p, encoding="utf-8-sig", newline="") as f:
                     adds += list(csv.DictReader(f))
         new, skip = merge_rows(rows, adds)
-        if new:
+        if new or skip["swap"]:
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8", newline="") as f:
                 w = csv.DictWriter(f, cols, extrasaction="ignore", restval="")

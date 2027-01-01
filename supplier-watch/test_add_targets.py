@@ -7,8 +7,11 @@ import supplier_watch as w
 R = [{"buyma_id": "1", "shop": "THEBS", "sku": "A-1", "source": "出品中"}, {"buyma_id": "", "shop": "THEBS", "sku": "B2", "source": "次の候補"}]
 U = "https://x.com/products/a"; A = lambda i, k, s="THEBS", u=U: {"buyma_id": i, "shop": s, "sku": k, "source": "出品中", "supplier_url": u}
 new, sk = merge_rows(R, [A("1", "Z"), A("2", "a1"), A("3", "B2"), A("3", "C"), A("4", ""), A("5", "D", "NO"), A("6", "E", u="")])
-assert [x["buyma_id"] for x in new] == ["3"] and sk == {"id": 2, "key": 1, "bad": 3}, (new, sk)
+assert [x["buyma_id"] for x in new] == ["3"] and sk == {"id": 2, "key": 1, "bad": 3, "swap": 0}, (new, sk)
 assert merge_rows(R + new, new)[0] == []
+Q = [dict(r) for r in R]; n2, s2 = merge_rows(Q, [dict(A("9", "A1"), replace_id="1", name="n")])
+assert n2 == [] and s2["swap"] == 1 and Q[0]["buyma_id"] == "9" and merge_rows(Q, [dict(A("9", "A1"), replace_id="1", name="n")])[1]["id"] == 1
+assert merge_rows([dict(r) for r in R], [dict(A("9", "A1"), replace_id="7", name="n")])[1]["key"] == 1
 S = w.same_product_page
 assert S("https://jp.slamjam.com/products/a-1", "https://slamjam.com/en-jp/products/a-1")
 assert S("https://www.g.com/products/a", "https://g.com/products/a")
