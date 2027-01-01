@@ -191,6 +191,69 @@ class Drive:
             valueInputOption="RAW", body={"values": [row]}).execute()
 
 
+ADD_PREFIX = "supplier-watch__add-"
+
+
+def merge_rows(rows, adds):
+    """見張り表へ足す行を重なりなしで混ぜる（純粋関数）。戻り: (足す行, 飛ばした理由ごとの数)。
+    同じ商品番号、または出品中の同じ店・同じ品番（記録の鍵が同じ）があれば足さない。"""
+    norm = lambda s: "".join(c for c in (s or "").upper() if c.isascii() and c.isalnum())
+    ids = {r.get("buyma_id") for r in rows if r.get("buyma_id")}
+    keys = {(r.get("shop"), norm(r.get("sku"))) for r in rows if r.get("source") == "出品中"}
+    shops = {r.get("shop") for r in rows if r.get("shop")}
+    out, skip = [], {"id": 0, "key": 0, "bad": 0}
+    for a in adds:
+        k = (a.get("shop"), norm(a.get("sku")))
+        if (not a.get("buyma_id") or k[0] not in shops or not k[1]
+                or not str(a.get("supplier_url") or "").startswith("https://")):
+            skip["bad"] += 1
+        elif a["buyma_id"] in ids:
+            skip["id"] += 1
+        elif k in keys:
+            skip["key"] += 1
+        else:
+            ids.add(a["buyma_id"])
+            keys.add(k)
+            out.append(a)
+    return out, skip
+
+
+def add_targets(drive, folder_id, root):
+    """状態フォルダの supplier-watch__add-*.csv を targets.csv へ足す。何度読んでも二重にならない。
+    巡回の終わりに targets.csv も Drive へ戻すので、外から直接書くと消える。そのため足す物は別の
+    ファイルで受け取り、ここで混ぜる（2027-01-02）。失敗しても巡回は今までの表で続ける。"""
+    path = os.path.join(root, "targets.csv")
+    try:
+        r = drive.drive.files().list(
+            q=f"name contains '{ADD_PREFIX}' and '{folder_id}' in parents and trashed = false",
+            fields="files(id,name)").execute()
+        names = sorted({f["name"] for f in r.get("files") or [] if f["name"].startswith(ADD_PREFIX)})
+        if not names:
+            return 0
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            rd = csv.DictReader(f)
+            cols, rows = rd.fieldnames, list(rd)
+        adds = []
+        for i, n in enumerate(names):
+            p = os.path.join(root, f"add-{i}.csv")
+            if drive.download(folder_id, n, p):
+                with open(p, encoding="utf-8-sig", newline="") as f:
+                    adds += list(csv.DictReader(f))
+        new, skip = merge_rows(rows, adds)
+        if new:
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8", newline="") as f:
+                w = csv.DictWriter(f, cols, extrasaction="ignore", restval="")
+                w.writeheader()
+                w.writerows(rows + new)
+            os.replace(tmp, path)
+        marker(stage="add-targets", ok=True, read=len(adds), added=len(new), skip=skip, total=len(rows) + len(new))
+        return len(new)
+    except Exception as e:
+        marker(stage="add-targets", ok=False, why=type(e).__name__)
+        return 0
+
+
 def shop_items(state, shop):
     """state.json から1店分を関門の入力形 {key: {price, sku, in_stock}} にする。"""
     out = {}
@@ -454,6 +517,7 @@ def main():
             drive.download(folder_id, f"supplier-watch__{name}",
                            os.path.join(root, name))
         marker(stage="download", ok=True)
+        add_targets(drive, folder_id, root)
 
     # vendor のプログラム一式を作業フォルダへ（HERE 基準で状態を読むため）
     for name in ("supplier_watch.py", "supplier_check.py"):

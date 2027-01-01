@@ -250,6 +250,101 @@ def all_fetch_failed(summary):
 
 
 # ---------- 1件チェック（supplier_check.check_row の流れ + 価格） ----------
+def same_product_page(a, b):
+    """自動で移った先が「同じ店の、同じ名前の商品ページ」か（言語別・www の有無だけの違い）。
+    2027-01-02：JULIAN(/it-it)・SLAMJAM(slamjam.com/en-jp)・G_and_B(www無し)が全部
+    「確かめられない」になっていた直し。店の名前（末尾2区切り）と商品名が両方同じ時だけ。"""
+    x, y = urllib.parse.urlparse(a), urllib.parse.urlparse(b)
+    dom = lambda u: ".".join(u.netloc.lower().split(":")[0].split(".")[-2:])
+    h = lambda u: u.path.rstrip("/").split("/products/")[-1] if "/products/" in u.path else ""
+    return bool(h(x)) and h(x) == h(y) and dom(x) == dom(y)
+
+
+THEBS_GAP = 9   # 店の決まりは10秒に1件。巡回側の2秒と合わせて11秒
+
+
+def parse_thebs(html):
+    """THEBS の商品ページから (品番, 値段, 在庫の言葉, 買えるサイズ, 定価) を取る。商品でなければ None。"""
+    prod = None
+    for m in re.finditer(r'<script[^>]*ld\+json[^>]*>([\s\S]*?)</script>', html, re.I):
+        try:
+            d = json.loads(m.group(1).strip())
+        except Exception:
+            continue
+        for x in (d if isinstance(d, list) else d.get("@graph") or [d]):
+            if isinstance(x, dict) and x.get("@type") == "Product":
+                prod = prod or x
+    if not prod:
+        return None
+    of = prod.get("offers") or {}
+    of = (of[0] if of else {}) if isinstance(of, list) else of
+    av = str(of.get("availability") or "")
+    sizes = []
+    for m in re.finditer(r'<label class="size-element([^"]*)"([^>]*)>([\s\S]*?)</label>', html):
+        if re.search(r"disabled|esaurit|out-of-stock", m.group(1) + m.group(2) + m.group(3)[:200], re.I):
+            continue
+        z = re.search(r'data-size-suggested="([^"]+)"', m.group(2))
+        if z:
+            sizes.append(z.group(1))
+    try:
+        price = float(of.get("price"))
+    except (TypeError, ValueError):
+        price = None
+    full = re.search(r'class="original-price[^"]*">\s*([\d.,]+)\s*€', html)
+    try:
+        full = float(full.group(1).replace(",", "")) if full else None
+    except ValueError:
+        full = None
+    return (str(prod.get("sku") or prod.get("mpn") or "").strip(), price,
+            "in" if "InStock" in av else "out" if re.search("OutOfStock|SoldOut", av) else "",
+            sizes, full)
+
+
+def check_thebs(row, url, out):
+    """THEBS は Shopify ではないので .js が無い。HEAD は一覧へ移る偽の答えを返すことが
+    あるため使わず、商品ページを1回だけ読む（2027-01-02）。"""
+    time.sleep(THEBS_GAP)
+    try:
+        status, headers, body = sc.fetch(url)
+    except Exception as e:
+        out["note"] = f"取得失敗 {e!r}"
+        return out
+    if status in (403, 429):
+        out.update(note=f"{status} 店ごと停止", blocked=True, http=status)
+        return out
+    if status in (404, 410):
+        out.update(verdict="gone", in_stock=False, note=str(status))
+        return out
+    if status in (301, 302, 303, 307, 308):
+        loc = urllib.parse.urljoin(url, headers.get("location") or "")
+        if re.search(r"-\d{4,}/?$", urllib.parse.urlparse(loc).path):
+            out["note"] = f"別の商品ページへ移った {loc}"
+        else:
+            out.update(verdict="gone", in_stock=False, final_url=loc,
+                       note=f"商品以外へリダイレクト {loc}")
+        return out
+    if status != 200:
+        out["note"] = f"応答 {status}"
+        return out
+    d = parse_thebs(body.decode("utf-8", "replace"))
+    if not d:
+        out["note"] = "商品として読めない"
+        return out
+    sku, price, av, sizes, full = d
+    if sc.norm(sku) != sc.norm(row.get("sku")):
+        out.update(note=f"品番が違う {sku}", sku_gate="mismatch")
+        return out
+    out.update(final_url=url, price_all_min=price)
+    if av == "in" and price:
+        out.update(verdict="in_stock", in_stock=True, price_avail_min=price,
+                   on_sale=bool(full and full > price), sizes_in_stock="/".join(sizes))
+    elif av == "out":
+        out.update(verdict="sold_out", in_stock=False, on_sale=False)
+    else:
+        out["note"] = "在庫の言葉が読めない"
+    return out
+
+
 def check_price(row, delay):
     """戻り値: dict(verdict, in_stock, price_avail_min, price_all_min, on_sale,
     sizes_in_stock, final_url, note, blocked, sku_gate)"""
@@ -261,6 +356,8 @@ def check_price(row, delay):
     if not url:
         out["note"] = "supplier_urlなし"
         return out
+    if row.get("shop") == "THEBS":
+        return check_thebs(row, url, out)
     try:
         status, headers, _ = sc.fetch(url, method="HEAD")
     except Exception as e:
@@ -312,6 +409,8 @@ def check_price(row, delay):
     avail_sizes, all_sizes, code = sc.parse_product(data)
     if redirected:
         gstatus, gdetail = sku_gate(data, row.get("sku"), row.get("shop"))
+        if gstatus == "unreadable" and same_product_page(url, current):
+            gstatus = "match"
         if gstatus != "match":
             out["note"] = f"リダイレクト先の品番を確認できず（{gstatus}）: {gdetail}"
             out["sku_gate"] = gstatus
