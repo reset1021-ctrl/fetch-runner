@@ -25,13 +25,13 @@ const split = s => String(s || '').split('|').map(x => x.trim()).filter(Boolean)
 for (const r of rows) {
   const g = k => String(r[h.indexOf(k)] ?? '').trim(), shop = g('店'), sku = g('品番'), id = ids.get(shop + '|' + N(sku)), why = [];
   const cost = num(g('原価')), price = num(g('予定価格')), min = num(g('BUYMA最安')), cat = num(g('種類番号')) || (id && Number(id[3])), brandId = id && Number(id[2]);
-  const ce = g('店の色'), col = COLOR.find(x => x[1] === ce) || COLOR.find(x => x[0].test(ce)), kind = kindOf(cat, g('商品名')), sizes = split(g('サイズ')), images = split(g('写真'));
+  const ce = g('店の色'), col = COLOR.find(x => x[1] === ce) || COLOR.find(x => x[0].test(ce)), kind = kindOf(cat, g('商品名')), sizes = split(g('サイズ')), images = split(g('写真')).map(u => /^https:\/\/cdn\.shopify\.com\//.test(u) ? u.replace(/\.webp(?=\?|$)/i, '.webp.jpg') : u);   // BUYMAはwebpの写真を断る。末尾に.jpgを足すと同じ写真がjpgで返る
   const profit = cost !== null && price !== null ? profitOf(price, cost) : null, ref = `${shop}-${N(sku)}`;
   if (FORBIDDEN_SHOPS.has(shop)) why.push('出してはいけない店');
   if (!brandId) why.push('ブランド番号が無い'); if (!kind) why.push('種類番号が決まらない'); { const x = CLASH.find(z => z[0].test(g('商品名'))); if (x && cat && !x[1].includes(cat)) why.push(`商品名と種類番号が合わない（${cat}。候補 ${x[1].slice(0, 2).join('か')}）`); }
   if (!col) why.push('店の色が読めない：' + (ce || '空'));
   if (!g('ブランド') || !g('商品名')) why.push('ブランドか商品名が空'); if (!/^https:\/\//.test(g('仕入URL'))) why.push('仕入URLが無い');
-  if (!images.length) why.push('写真が無い'); if (images.some(u => !/^https:\/\//.test(u))) why.push('写真の住所がhttpsでない'); if (images.some(farfetchImage)) why.push('FARFETCHの写真');
+  if (!images.length) why.push('写真が無い'); if (images.some(u => !/^https:\/\//.test(u))) why.push('写真の住所がhttpsでない'); if (images.some(u => /\.webp(\?|$)/i.test(u))) why.push('写真がwebp'); if (images.some(farfetchImage)) why.push('FARFETCHの写真');
   if (!sizes.length && kind && !kind[5]) why.push('サイズが空'); if (!g('仕入在庫の最終確認日時')) why.push('在庫の確認日時が空');
   if (!g('判定理由').includes('形①確認済')) why.push('形①確認済の印が無い'); const nashi = g('判定理由').includes('競合0件（両形取得成功・両方0件）') && min === null;   // 他店が1つもいない物：元の形と色番号を外した形の両方で0件の時だけ。値段は原価の1.2倍（正本の決まり）
   if (nashi ? Math.abs(price - cost * 1.2) > 10 : !(min > 0) || !(price < min)) why.push('最安になっていない');
