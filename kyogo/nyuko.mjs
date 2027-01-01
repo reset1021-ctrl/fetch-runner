@@ -33,7 +33,8 @@ for (const r of rows) {
   if (!g('ブランド') || !g('商品名')) why.push('ブランドか商品名が空'); if (!/^https:\/\//.test(g('仕入URL'))) why.push('仕入URLが無い');
   if (!images.length) why.push('写真が無い'); if (images.some(u => !/^https:\/\//.test(u))) why.push('写真の住所がhttpsでない'); if (images.some(farfetchImage)) why.push('FARFETCHの写真');
   if (!sizes.length && kind && !kind[5]) why.push('サイズが空'); if (!g('仕入在庫の最終確認日時')) why.push('在庫の確認日時が空');
-  if (!g('判定理由').includes('形①確認済')) why.push('形①確認済の印が無い'); if (!(min > 0) || !(price < min)) why.push('最安になっていない');
+  if (!g('判定理由').includes('形①確認済')) why.push('形①確認済の印が無い'); const nashi = g('判定理由').includes('競合0件（両形取得成功・両方0件）') && min === null;   // 他店が1つもいない物：元の形と色番号を外した形の両方で0件の時だけ。値段は原価の1.2倍（正本の決まり）
+  if (nashi ? Math.abs(price - cost * 1.2) > 10 : !(min > 0) || !(price < min)) why.push('最安になっていない');
   if (profit === null || !(profit > 1000)) why.push('今の原価で利益が1,000円以下：' + profit); if (seen.has(ref)) why.push('同じ管理番号が2つ');
   if (why.length) { ng.push([ref, why.join('／')]); continue; } seen.add(ref);
   const p = buildProduct({ shop, sku, brandName: g('ブランド'), brandId, label: kind[3], cat, col: [col[1], col[2]], sizes, images, price, url: g('仕入URL'), area: AREA[shop] });
