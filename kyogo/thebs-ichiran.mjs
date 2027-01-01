@@ -1,6 +1,6 @@
 // THEBSのブランド別の一覧ページから、商品の住所を出す（手で動かす時だけ）。11秒に1件（店の決まりは10秒）。403・429・確認画面が出たらそこで終わり。検索ページは使わない
 import { thebsListing } from '../incremental-parsers.mjs';
-const B = { donna: ['colmar', 'borse/pinko', 'maglieria/barbour', 'borse/marc-jacobs'], uomo: ['abbigliamento/colmar'] }, w = ms => new Promise(r => setTimeout(r, ms));
+const B = { uomo: ['colmar-originals'], donna: ['colmar-originals'] }, w = ms => new Promise(r => setTimeout(r, ms));
 out: for (const [g, L] of Object.entries(B)) for (const b of L) for (let p = 1, tot = 1; p <= 6 && (p - 1) * 72 < tot; p++) {
   const u = `https://www.thebs.com/it/${g}/${b}${p > 1 ? `/page/${p}` : ''}`;
   const r = await fetch(u, { headers: { 'User-Agent': 'KyogoFetcher/1.0 (price check program)' }, signal: AbortSignal.timeout(40000) }).catch(e => ({ status: e.name })), t = r.text ? await r.text() : '';
