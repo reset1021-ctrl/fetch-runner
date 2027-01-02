@@ -1,0 +1,7 @@
+// Shopifyの店で、ブランドの一覧（公開の products.json）から品番を探す。1本・2秒に1件。403・429で終わり。入力：店の住所,ブランドの一覧の名前,品番
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+const N = s => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), T = readFileSync(process.argv[2], 'utf8').split(/\r?\n/).slice(1).filter(Boolean).map(l => l.split(',')), G = {}, out = []; for (const t of T) (G[t[0] + '|' + t[1]] ||= []).push(t[2]); mkdirSync('out', { recursive: true });
+L: for (const [k, S] of Object.entries(G)) { const [b, c] = k.split('|'); let left = new Set(S); for (let p = 1; p <= 20 && left.size; p++) { await new Promise(r => setTimeout(r, 2000));
+  const r = await fetch(`${b}/collections/${c}/products.json?limit=250&page=${p}`, { headers: { 'User-Agent': 'KyogoFetcher/1.0 (price check program)', Accept: 'application/json' }, signal: AbortSignal.timeout(40000) }), x = await r.text(); if (r.status === 403 || r.status === 429) { console.log('断られた', r.status); break L; } if (!r.ok) { console.log(c, '応答', r.status); break; }
+  const P = JSON.parse(x).products || []; console.log(c, p, P.length); if (!P.length) break; for (const q of P) { const a = N([q.handle, q.title, q.body_html, ...(q.tags || []), ...q.variants.map(v => v.sku)].join('|')); for (const s of left) if (a.includes(N(s))) { left.delete(s); out.push({ sku: s, url: `${b}/products/${q.handle}` }); console.log('見つけた', s); } } } for (const s of left) console.log('見つからない', s); }
+writeFileSync('out/brand.json', JSON.stringify(out));
