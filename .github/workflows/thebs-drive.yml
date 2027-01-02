@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       file: { description: 'ドライブのファイル番号（店,品番,住所）', required: true }
-      nani: { description: 'thebs-drive か thebs-sagasu', default: 'thebs-drive' }
-concurrency: { group: thebs-drive, cancel-in-progress: false }
+      nani: { description: 'thebs-drive か thebs-sagasu か mise-drive', default: 'thebs-drive' }
+concurrency: { group: "${{ startsWith(inputs.nani, 'thebs') && 'thebs-drive' || inputs.nani }}", cancel-in-progress: false }
 permissions: { contents: read, id-token: write }
 jobs:
   yomu:
