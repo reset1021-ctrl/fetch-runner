@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install pillow && python kyogo/shashin.py "$IN" out
-        env: { IN: '${{ inputs.input }}' }
+        env: { IN: '${{ inputs.input }}', HYO: "${{ contains(inputs.input, '-b') && '380,420,4,16' || '190,215,8,48' }}" }
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: shashin, path: out/ }

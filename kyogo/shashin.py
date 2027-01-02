@@ -1,7 +1,7 @@
 # 写真の住所の一覧を読み、番号を付けて並べた表の画像を作る（目で見る確認用）。1か所から1枚ずつ。断られたら止める
 import csv,io,sys,time,urllib.request,os
 from PIL import Image,ImageDraw,ImageFont,ImageOps
-src,out=sys.argv[1:3];os.makedirs(out,exist_ok=True);R=list(csv.DictReader(open(src)));W,H,C,N=190,215,8,48
+src,out=sys.argv[1:3];os.makedirs(out,exist_ok=True);R=list(csv.DictReader(open(src)));W,H,C,N=[int(v) for v in os.environ.get("HYO","190,215,8,48").split(",")]
 f=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',17);bad=[]
 stop=set()
 for s in range(0,len(R),N):
