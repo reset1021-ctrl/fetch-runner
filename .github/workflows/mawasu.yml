@@ -1,0 +1,30 @@
+name: mawasu
+# 他店の値段を1本で読み続ける。終わると続きを自分で呼ぶ。kyogo/TOMERU というファイルがあれば始めない（止めるスイッチ）
+on:
+  workflow_dispatch:
+    inputs:
+      input: { description: '品番の一覧', default: 'kyogo/mawasu.csv' }
+      from: { description: '何件目の次から', default: '0' }
+      size: { description: '1回の件数', default: '600' }
+      ms: { description: '間隔（ミリ秒）', default: '1500' }
+      since: { description: '断りなしで続いている件数', default: '0' }
+concurrency: { group: ippon, cancel-in-progress: false }
+permissions: { contents: read, actions: write }
+jobs:
+  yomu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund --silent
+      - id: y
+        env: { IN: '${{ inputs.input }}', FROM: '${{ inputs.from }}', SIZE: '${{ inputs.size }}', MS: '${{ inputs.ms }}', SINCE: '${{ inputs.since }}' }
+        run: if [ -f kyogo/TOMERU ]; then echo 止めるスイッチがある; echo tsugi=no >> $GITHUB_OUTPUT; else node kyogo/mawasu.mjs; fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: mawasu, path: out/, if-no-files-found: ignore }
+      - if: success() && steps.y.outputs.tsugi == 'yes'
+        env: { GH_TOKEN: '${{ github.token }}', IN: '${{ inputs.input }}', SIZE: '${{ inputs.size }}', F: '${{ steps.y.outputs.from }}', M: '${{ steps.y.outputs.ms }}', S: '${{ steps.y.outputs.since }}' }
+        run: gh workflow run mawasu.yml -R "$GITHUB_REPOSITORY" --ref main -f input="$IN" -f size="$SIZE" -f from="$F" -f ms="$M" -f since="$S"

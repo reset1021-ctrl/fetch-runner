@@ -1,0 +1,33 @@
+// kyogo/mawasu.mjs — 他店の値段を1件ずつ読み続け、断られた時の様子を記録する（陽貴さん 2027-01-02 17:05「止まるパターン収集」「常に回し続けて」）
+// 決まり：プログラムだと分かる名乗りのまま。場所も名乗りも変えない。同時に1本・1.5秒に1件より速くしない
+//  429（要求が多い）＝相手の指定した秒数＋60秒待ち、間隔を2倍にして続きから。速さは自動では戻さない。待っても続けて3回断られたら終わり
+//  403・確認画面・想定外のページ＝その場で終わり（次の回も呼ばない）
+// わざと断られるまで速くする事はしない
+import { readFileSync, appendFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { buymaSearch } from '../kakunin.mjs';
+const e = process.env, base = e.BASE || 'https://www.buyma.com', from = +e.FROM || 0, size = +e.SIZE || 600, out = 'out', UA = 'KyogoFetcher/1.0 (price check program)', kizami = e.BASE ? 20 : 1000;
+let gap = Math.max(1500, +e.MS || 1500), since = +e.SINCE || 0, next = 0, owari = '', ren = 0, warui = 0; mkdirSync(out, { recursive: true });
+const all = readFileSync(e.IN, 'utf8').split(/\r?\n/).slice(1).map(s => s.trim()).filter(Boolean), rows = all.slice(from, from + size), sleep = ms => new Promise(r => setTimeout(r, ms));
+const jst = () => new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 19).replace('T', ' '), norm = s => String(s).normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, ''), cell = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+writeFileSync(out + '/kekka.csv', '品番,他店最安,他店の数,最安の店,時刻,応答,メモ,掛かった時間ms,間隔ms\n'); const last = []; let at = 0, kotowari = 0;
+while (at < rows.length && !owari) {
+  const sku = rows[at], w = next - Date.now(); if (w > 0) await sleep(w); next = Date.now() + gap * kizami / 1000; const t0 = Date.now();
+  let st = 'ERR', body = '', h = {}, memo = 'ok', m = null;
+  try { const r = await fetch(`${base}/r/${encodeURIComponent(sku)}/`, { headers: { 'User-Agent': UA, 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(30000) }); st = r.status; h = Object.fromEntries(r.headers); body = await r.text(); } catch (x) { memo = '通信エラー：' + x.name; }
+  const ms = Date.now() - t0, title = (body.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '';
+  last.push({ t: jst().slice(11), st, ms }); if (last.length > 40) last.shift();
+  if (st === 429) { kotowari++; ren++; const ra = Math.max(60, Math.min(3600, Number(h['retry-after']) || 300));
+    const k = { 時刻: jst(), 何件目: from + at + 1, 前に断られてから読めた件数: since, 間隔ms: gap, 待つ指定の秒: h['retry-after'] || '無し', 続けて何回目: ren, 直前40件の404: last.filter(x => x.st === 404).length, 直前10件の平均ms: Math.round(last.slice(-11, -1).reduce((a, x) => a + x.ms, 0) / Math.max(1, last.slice(-11, -1).length)), 混み: h['x-served-by'] || '', 直前: last.slice(-12) };
+    appendFileSync(out + '/tomari.jsonl', JSON.stringify(k) + '\n'); console.log('断り', JSON.stringify({ ...k, 直前: undefined })); appendFileSync(out + '/kekka.csv', [sku, '', '', '', jst(), 429, '断られた（429）。後で読む', ms, gap].map(cell).join(',') + '\n');
+    since = 0; if (ren >= 3) { owari = '待っても続けて3回断られた'; break; } gap = Math.min(12000, gap * 2); await sleep((ra + 60) * kizami); next = 0; continue; }   // 同じ品番から続ける
+  if (st === 403 || /just a moment|captcha-delivery|cf-challenge/i.test(body.slice(0, 5000))) owari = '断られた（' + st + '）か確認画面';
+  else if (st === 200 && body.trim() && !title.includes('ブランド通販のBUYMA')) owari = '品番の検索ページではない物が返った';
+  else if (st === 200 && !norm(title).includes(norm(sku))) memo = body.trim() ? '別の語の検索になった' : '中身が空のページ';
+  else if (st === 200) { m = buymaSearch(body, sku, ''); if (!m.cnt) memo = '合う他店なし'; } else if (st !== 'ERR') memo = '読めない（' + st + '）';
+  warui = (st === 200 && body.trim()) || st === 404 ? 0 : warui + 1; if (!owari && warui >= 5) owari = '続けて5件読めない（最後 ' + st + '）';
+  if (!owari) { ren = 0; since++; } if (m) appendFileSync(out + '/ichiran.jsonl', JSON.stringify({ q: sku, x: m.list.map(x => [x.p, x.shop, x.id, x.nm]) }) + '\n');
+  appendFileSync(out + '/kekka.csv', [sku, m ? m.min : '', m ? m.cnt : '', m ? m.shop : '', jst(), st, owari || memo, ms, gap].map(cell).join(',') + '\n'); at++;
+}
+const tsugi = !owari && from + at < all.length; console.log(JSON.stringify({ 初め: from, 読んだ: at, 全部: all.length, 断り: kotowari, 間隔ms: gap, 断りなしで続いた件数: since, 終わった理由: owari || 'この回の分が終わった', 次へ: tsugi }));
+if (e.GITHUB_OUTPUT) appendFileSync(e.GITHUB_OUTPUT, `tsugi=${tsugi ? 'yes' : 'no'}\nfrom=${from + at}\nms=${gap}\nsince=${since}\n`);
+process.exitCode = owari ? 2 : 0;
