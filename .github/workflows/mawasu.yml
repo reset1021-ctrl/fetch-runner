@@ -5,8 +5,8 @@ on:
     inputs:
       input: { description: '品番の一覧', default: 'kyogo/mawasu.csv' }
       from: { description: '何件目の次から', default: '0' }
-      size: { description: '1回の件数', default: '600' }
-      ms: { description: '間隔（ミリ秒）', default: '1500' }
+      size: { description: '1回の件数', default: '1200' }
+      ms: { description: '間隔（ミリ秒）', default: '300' }
       since: { description: '断りなしで続いている件数', default: '0' }
 concurrency: { group: ippon, cancel-in-progress: false }
 permissions: { contents: read, actions: write }
