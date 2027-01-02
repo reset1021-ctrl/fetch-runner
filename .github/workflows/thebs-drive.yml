@@ -1,0 +1,23 @@
+name: thebs-drive
+# THEBSの候補の在庫を見る。一覧はドライブの非公開の表から読み、公開の記録には品番と結果だけ出す。手動起動だけ
+on:
+  workflow_dispatch:
+    inputs:
+      file: { description: 'ドライブのファイル番号（店,品番,住所）', required: true }
+concurrency: { group: thebs-drive, cancel-in-progress: false }
+permissions: { contents: read, id-token: write }
+jobs:
+  yomu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - env: { FILE: '${{ inputs.file }}' }
+        run: node kyogo/thebs-drive.mjs
