@@ -1,0 +1,24 @@
+name: ire
+# 確認済みの出品の行を入口_新規の末尾へ入れる。手動起動だけ。記録には件数と行番号だけ出す
+on:
+  workflow_dispatch:
+    inputs:
+      file: { description: 'ドライブのファイル番号', required: true }
+      mode: { description: 'tameshi（調べるだけ）か ire（書く）', required: true, default: 'tameshi' }
+concurrency: { group: ire, cancel-in-progress: false }
+permissions: { contents: read, id-token: write }
+jobs:
+  ire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - env: { FILE: '${{ inputs.file }}', MODE: '${{ inputs.mode }}', ENTRY: '1gSiisZcnMgYoj0CJ-3Z7NJt70hfFq1kvnXDxGwRtO4s' }
+        run: node kyogo/ire.mjs

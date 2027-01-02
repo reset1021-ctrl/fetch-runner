@@ -1,0 +1,2 @@
+// 引用符つきのCSVを読む（nyuko.mjs と同じ物）
+export function readCsv(t) { const R = []; let r = [], c = '', q = false; t = t.replace(/^\ufeff/, ''); for (let i = 0; i < t.length; i++) { const x = t[i]; if (q) { if (x === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += x; } else if (x === '"') q = true; else if (x === ',') { r.push(c); c = ''; } else if (x === '\n') { r.push(c.replace(/\r$/, '')); R.push(r); r = []; c = ''; } else c += x; } if (c || r.length) { r.push(c.replace(/\r$/, '')); R.push(r); } return R.filter(z => z.some(v => v !== '')); }
