@@ -13,7 +13,8 @@ const au = (p, i) => Math.abs(p - i.price) < 1 || Math.abs(p - i.listPrice) < 1 
 const seen = new Set();
 for (const [k, L] of Object.entries(G)) for (let p = 1, tot = 1, pre = ''; (p - 1) * 72 < tot && L.some(x => !x.r); p++) {
   const r = await get(`https://www.thebs.com/it/${k}${p > 1 ? `/page/${p}` : ''}`), x = r.st === 200 ? thebsListing(r.h) : { total: 0, items: [] }; tot = x.total || x.items.length;
-  const key = x.items.map(i => i.id).join(); console.log('一覧', k, p, r.st, '全部', x.total, 'この頁', x.items.length, (x.items[0] || {}).brand || ''); if (!x.items.length || key === pre) break; pre = key;
+  const key = x.items.map(i => i.id).join(); if (x.total > 5000) { console.log('ブランドの頁が無い（全商品の一覧に移された）', k, x.total); break; } // 2027-01-02 22:40 存在しないブランド名だと全5万件の一覧が返り、3時間むだに回ったため
+  console.log('一覧', k, p, r.st, '全部', x.total, 'この頁', x.items.length, (x.items[0] || {}).brand || ''); if (!x.items.length || key === pre) break; pre = key;
   for (const i of x.items) { const w = L.filter(y => !y.r && au(y.p, i)); if (!w.length || !i.url || seen.has(i.url)) continue; seen.add(i.url);
     const q = await get(i.url), o = q.st === 200 && thebsProduct(q.h, i.url); if (!o) continue;
     const y = T.find(z => !z.r && N(z.s) === N(o.sku)); if (!y) continue;
