@@ -28,13 +28,16 @@ if (LIST) {
   const wrong = T.filter(t => !shops.includes(normShop(t.shop))); if (wrong.length) { console.log(`店が指定の範囲（${SHOP}）に無い物が ${wrong.length}件あるので何もしない：${wrong.map(t => t.id + '(' + t.shop + ')').join(',')}`); process.exit(1); }
   if (MODE === 'yes') {
     // 送る前に仕入れ先の在庫を取り直す（2026-12-22 Claude決定）：「買える」と確かめられた物だけ一覧から外し、外した数を出す。取り直せなかった物は外さず「未確認」として数える（外すのは確かめられた物だけ）
+    // THEBS：11秒に1件。403・429・確認画面が出たら、その後は読まない。「売り切れ」とはっきり書いてある時だけ買えない。ほかは未確認＝止めない
+    let thebsEnd = false; const thebsAlive = async url => { if (thebsEnd) return '未確認'; await sleep(11000); try { const r = await fetch(url, { redirect: 'manual', headers: { 'User-Agent': 'KyogoFetcher/1.0 (price check program)', 'Accept': '*/*', 'Accept-Language': '*' }, signal: AbortSignal.timeout(40000) }); if (r.status === 403 || r.status === 429) { thebsEnd = true; console.log(`停止：THEBSの応答 ${r.status}。ここから先は読まない`); return '未確認'; } if (r.status !== 200) return '未確認'; const h = await r.text(); if (/just a moment|captcha-delivery|cf-challenge/i.test(h.slice(0, 5000))) { thebsEnd = true; return '未確認'; } const av = (h.match(/"availability"\s*:\s*"([^"]+)"/) || [])[1] || ''; return /InStock/.test(av) ? '買える' : /OutOfStock|SoldOut/.test(av) ? '買えない' : '未確認'; } catch { return '未確認'; } };
     const alive = async t => { const url = g(t.raw, /"shop_urls":\[\{[^}]*"url":"([^"]+)"/); if (!url) return '未確認'; // 「買える」と判定してよいのは Shopify の .js で available がある時だけ（2026-12-22 Claude指示で厳格化）。それ以外は全部「未確認」として外さずに止める側に倒す：在庫表示を後から読み込むページでは売り切れの文字が無くても在庫なしのことが多く、本文の文字だけで「買える」とすると止め損ねるため
+      if (/^https:\/\/www\.thebs\.com\//.test(url)) return thebsAlive(url); // THEBS（2027-01-02）：商品ページの在庫の言葉で見る
       if (!url.includes('/products/')) return '未確認'; try { const r = await fetch(url.replace(/\/$/, '') + '.js', { headers: { 'Accept-Language': 'en' }, signal: AbortSignal.timeout(30000) }); if (r.status === 404) return '買えない'; if (!r.ok) return '未確認'; const j = await r.json().catch(() => null); if (!j || !Array.isArray(j.variants)) return '未確認'; return j.variants.some(v => v.available) ? '買える' : '買えない'; } catch { return '未確認'; } };
     const back = [], unknown = [];
     // ZAIKO=no（2026-12-24）：入れ替えのために止める時は、仕入れ先で買える物も止める対象なので在庫は見ない
     if (ZAIKO !== 'no') for (const t of T) { const a = await alive(t); if (a === '買える') back.push(t); else if (a === '未確認') unknown.push(t); await sleep(500); }
     console.log(`在庫の取り直し：戻っていた（外す） ${back.length}件${back.length ? '：' + back.map(t => t.id).join(',') : ''}・取り直せなかった（外さない） ${unknown.length}件`);
-    const S0 = T.filter(t => !back.includes(t) && !nokosu.has(t.id) && !(process.env.KAKUJITSU === '1' && unknown.includes(t)));   // NOKOSU＝「ほしい」かカートが付いた商品の一覧。載っている物は止めない
+    const S0 = T.filter(t => !back.includes(t) && !nokosu.has(t.id) && !((process.env.KAKUJITSU === '1' || /"url":"https:\/\/www\.thebs\.com\//.test(t.raw)) && unknown.includes(t)));   // NOKOSU＝「ほしい」かカートが付いた商品の一覧。載っている物は止めない
     console.log(`「ほしい」かカートがあるので残す ${T.filter(t => nokosu.has(t.id)).length}件`);
     console.log(`外した後の対象 ${S0.length}件（EXPECT は ${EXPECT} から ${Number(EXPECT) - back.length} に下がる）`);
     const kv = await read(RAW, "'送信の合言葉'!A1:A2"), tk = JSON.parse(await (await fetch(`${kv[1][0]}?op=ghjobs&n=0&key=${encodeURIComponent(kv[0][0])}`, { signal: AbortSignal.timeout(90000) })).text()).token; if (!tk) throw new Error('鍵をもらえない');
