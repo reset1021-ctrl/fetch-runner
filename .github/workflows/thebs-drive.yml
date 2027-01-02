@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       file: { description: 'ドライブのファイル番号（店,品番,住所）', required: true }
+      nani: { description: 'thebs-drive か thebs-sagasu', default: 'thebs-drive' }
 concurrency: { group: thebs-drive, cancel-in-progress: false }
 permissions: { contents: read, id-token: write }
 jobs:
   yomu:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,5 +20,5 @@ jobs:
         with:
           workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
           service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
-      - env: { FILE: '${{ inputs.file }}' }
-        run: node kyogo/thebs-drive.mjs
+      - env: { FILE: '${{ inputs.file }}', NANI: '${{ inputs.nani }}' }
+        run: node kyogo/$NANI.mjs

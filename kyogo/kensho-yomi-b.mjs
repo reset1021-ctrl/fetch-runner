@@ -1,76 +1,18 @@
 // 懸賞の紹介ページを1回ずつ読み、賞品・締切・応募方法の行だけを出す（手で動かす時だけ）。1件2秒。403・429・確認の画面が出た所は、その後は読まない
-const U = `https://atari-ba.com/campaign/b8dd796d-77b1-4900-8883-db77acd15a7c
-https://atari-ba.com/campaign/9c01bddd-e671-4c7c-83ae-61521cf0e236
-https://atari-ba.com/campaign/76005254-3d99-43db-8f03-e53078bcdb26
-https://atari-ba.com/campaign/44b2c90a-19df-40b6-9f94-a6bc6b527ce8
-https://atari-ba.com/campaign/d59c1c94-0168-4949-bb2c-3fe0b7a7905e
-https://atari-ba.com/campaign/5fc006d1-e837-4b01-9055-937cbfc91f1e
-https://atari-ba.com/campaign/40c901fd-3e53-41e0-9e89-33bdfe8befd2
-https://atari-ba.com/campaign/f725842b-a779-4282-a5a6-b4e5605d105d
-https://atari-ba.com/campaign/4e2d413d-4b47-47f2-8c55-67a69cc6110d
-https://atari-ba.com/campaign/a37fdccd-dc56-4a6f-93c4-5af770a02bfe
-https://atari-ba.com/campaign/3b77510e-3fb4-4227-a1a6-6103e45cfa4d
-https://atari-ba.com/campaign/7e586b2a-b7f7-49f2-a4ff-a15f2967bdc6
-https://ken-kaku.com/cgi-bin/present/present.cgi?id=42149744
-https://atari-ba.com/campaign/63a909c7-2740-4c24-8568-7210c9748f6f
-https://atari-ba.com/campaign/754937c8-34a3-42c5-9845-06ee84954cd3
-https://kenshou.club/archives/987164
-https://www.mechatoku.com/ckensho/shousai/cid/502473
-https://kenshou.club/archives/988103
-https://atari-ba.com/campaign/544d0619-6451-4303-b7b1-f5620edca62d
-https://www.mechatoku.com/ckensho/shousai/cid/502727
-https://www.ken-kaku.com/cgi-bin/present/present.cgi?id=12149831
-https://www.mechatoku.com/ckensho/shousai/cid/502213
-https://www.mechatoku.com/ckensho/shousai/cid/499507
-https://www.mechatoku.com/ckensho/shousai/cid/501708
-https://www.mechatoku.com/ckensho/shousai/cid/499765
-https://www.mechatoku.com/ckensho/shousai/cid/501943
-https://www.mechatoku.com/ckensho/shousai/cid/499528
-https://kensho-techo.hibibako.com/c/amone-amazon100k-202701
-https://www.mechatoku.com/ckensho/shousai/cid/502276
-https://www.mechatoku.com/ckensho/shousai/cid/502580
-https://www.mechatoku.com/ckensho/shousai/cid/502234
+const U = `https://yomipo.yomiuri.co.jp/present/detail/11277
+https://www.kikkoman.com/jp/kiifc/information/fs20270116.html
+https://league-one.jp/lp/2026-27season_op_feat/invitation.html
+https://www.theory.co.jp/styling/theory_and_uniqlo/
+https://www.radionikkei.jp/news/present/present-6305ir-20261207.html
+https://www.bs-asahi.co.jp/fish_eat/present/20261216sp/
+https://club.tv-osaka.co.jp/present/
+https://www.abn-tv.co.jp/present/ebisukou_2026/
+https://www.abn-tv.co.jp/present/toranitsubasa_202612/
+https://mdpr.jp/news/detail/4894869
+https://thetv.jp/present/quarterly/
+https://campaign.gindaco.com/gindaco_2026_12/
 https://lucky.jp/rdou.php?oid=39753
-https://kensho-techo.hibibako.com/c/ebara-petitto-nabe-dekapo-cushion-300names-20261117
-https://atari-ba.com/campaign/5ec74073-2f86-4b29-8bd1-75759b179016
-https://www.mechatoku.com/ckensho/shousai/cid/502751
-https://www.mechatoku.com/ckensho/shousai/cid/502823
-https://www.mechatoku.com/ckensho/shousai/cid/502801
-https://www.mechatoku.com/ckensho/shousai/cid/502800
-https://kenshou.club/archives/991721
-https://www.mechatoku.com/ckensho/shousai/cid/502883
-https://www.mechatoku.com/ckensho/shousai/cid/502882
-https://www.mechatoku.com/ckensho/shousai/cid/502869
-https://atari-ba.com/campaign/c03f046e-5ac4-4317-bce1-568e45845380
-https://kensho-news.com/genre/111207/
-https://www.ken-kaku.com/cgi-bin/present/present.cgi?id=12149404
-https://kensho-news.com/genre/111363/
-https://www.mechatoku.com/ckensho/shousai/cid/503024
-https://www.mechatoku.com/ckensho/shousai/cid/503021
-https://kenshou.club/archives/993473
-https://www.shinobin.com/post/48
-https://kensho-everyday.com/archives/290752
-https://www.mechatoku.com/ckensho/shousai/cid/503225
-https://www.mechatoku.com/ckensho/shousai/cid/503224
-https://www.mechatoku.com/ckensho/shousai/cid/503223
-https://www.atpress.ne.jp/news/1911253
-https://www.mechatoku.com/ckensho/shousai/cid/503317
-https://www.mechatoku.com/ckensho/shousai/cid/503300
-https://www.mechatoku.com/ckensho/shousai/cid/503299
-https://www.mechatoku.com/ckensho/shousai/cid/503341
-https://www.shinobin.com/post/1509
-https://knata.jp/main/detail/64648
-https://kenshou.club/archives/996483
-https://www.shinobin.com/post/781
-https://kensho-everyday.com/archives/299540
-https://knata.jp/main/detail/64844
-https://knata.jp/main/detail/64748
-https://www.ken-kaku.com/cgi-bin/present/present.cgi?id=12149922
-https://knata.jp/main/detail/64205
-https://superprofitnews.main.jp/archives/73308
-https://knata.jp/main/detail/64880
-https://knata.jp/main/detail/64776
-https://id.san-ei-corp.co.jp/survey/entry/545`.split('\n'), stop = new Set(), w = ms => new Promise(r => setTimeout(r, ms));
+https://www.ebarafoods.com/`.split('\n'), stop = new Set(), w = ms => new Promise(r => setTimeout(r, ms));
 for (const u of U) {
   const h = new URL(u).host; if (stop.has(h)) { console.log('##', u, '読まない（この所は断られた）'); continue; }
   try {
