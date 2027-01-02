@@ -1,0 +1,24 @@
+name: kdai
+# 懸賞台帳の状態とメモを書く。手動起動だけ。記録には行番号と結果だけ出す
+on:
+  workflow_dispatch:
+    inputs:
+      file: { description: 'ドライブのファイル番号', required: true }
+      mode: { description: 'tameshi（調べるだけ）か ire（書く）', required: true, default: 'tameshi' }
+concurrency: { group: kdai, cancel-in-progress: false }
+permissions: { contents: read, id-token: write }
+jobs:
+  kdai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund --silent
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/919190481444/locations/global/workloadIdentityPools/github/providers/fetch-runner
+          service_account: fetch-runner@ento-fetch.iam.gserviceaccount.com
+      - env: { FILE: '${{ inputs.file }}', MODE: '${{ inputs.mode }}', DAICHO: '15MCx2g4tfDB-5va3U40SzbHq6xXHZltyxSWt6hZZTHk' }
+        run: node kyogo/kdai.mjs
