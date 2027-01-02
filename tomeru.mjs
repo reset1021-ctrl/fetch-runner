@@ -35,7 +35,11 @@ if (LIST) {
       if (!url.includes('/products/')) return '未確認'; try { const r = await fetch(url.replace(/\/$/, '') + '.js', { headers: { 'Accept-Language': 'en' }, signal: AbortSignal.timeout(30000) }); if (r.status === 404) return '買えない'; if (!r.ok) return '未確認'; const j = await r.json().catch(() => null); if (!j || !Array.isArray(j.variants)) return '未確認'; return j.variants.some(v => v.available) ? '買える' : '買えない'; } catch { return '未確認'; } };
     const back = [], unknown = [];
     // ZAIKO=no（2026-12-24）：入れ替えのために止める時は、仕入れ先で買える物も止める対象なので在庫は見ない
-    if (ZAIKO !== 'no') for (const t of T) { const a = await alive(t); if (a === '買える') back.push(t); else if (a === '未確認') unknown.push(t); await sleep(500); }
+    const akaji = async t => { // ZAIKO=akaji（2027-01-02）：THEBSの今の値段で計算し、原価の2%を超える赤字の時だけ止める。読めない物は止めない
+      const url = g(t.raw, /"shop_urls":\[\{[^}]*"url":"([^"]+)"/), p = Number(g(t.raw, /"price":(\d+)/)); if (thebsEnd || !/^https:\/\/www\.thebs\.com\//.test(url) || !p) return '未確認'; await sleep(11000);
+      try { const r = await fetch(url, { redirect: 'manual', headers: { 'User-Agent': 'KyogoFetcher/1.0 (price check program)', 'Accept': '*/*', 'Accept-Language': '*' }, signal: AbortSignal.timeout(40000) }); if (r.status === 403 || r.status === 429) { thebsEnd = true; console.log(`停止：THEBSの応答 ${r.status}。ここから先は読まない`); } if (r.status !== 200) return '未確認'; const h = await r.text(), c = Number(g(h, /"price"\s*:\s*"?([\d.]+)/)); if (!c || !/"priceCurrency"\s*:\s*"EUR"/.test(h)) return '未確認'; const cost = 181.6 * c + 7990, pr = p * .923 - (p < 10000 ? 55 : p < 20000 ? 110 : p < 100000 ? 165 : 220) - cost; return pr < -cost * .02 ? '赤字' : '買える'; } catch { return '未確認'; } };
+    if (ZAIKO === 'akaji') for (const t of T) { const a = await akaji(t); if (a === '買える') back.push(t); else if (a === '未確認') unknown.push(t); }
+    else if (ZAIKO !== 'no') for (const t of T) { const a = await alive(t); if (a === '買える') back.push(t); else if (a === '未確認') unknown.push(t); await sleep(500); }
     console.log(`在庫の取り直し：戻っていた（外す） ${back.length}件${back.length ? '：' + back.map(t => t.id).join(',') : ''}・取り直せなかった（外さない） ${unknown.length}件`);
     const S0 = T.filter(t => !back.includes(t) && !nokosu.has(t.id) && !((process.env.KAKUJITSU === '1' || /"url":"https:\/\/www\.thebs\.com\//.test(t.raw)) && unknown.includes(t)));   // NOKOSU＝「ほしい」かカートが付いた商品の一覧。載っている物は止めない
     console.log(`「ほしい」かカートがあるので残す ${T.filter(t => nokosu.has(t.id)).length}件`);
